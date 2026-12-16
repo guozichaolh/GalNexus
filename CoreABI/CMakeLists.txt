@@ -16,6 +16,9 @@ add_library(GalCoreABI STATIC
     src/gal_encoding.c
     src/gal_archive.c
     src/gal_mmap.c
+    src/gal_sdl_host.c
+    src/gal_wasm_host.c
+    src/gal_media.c
 )
 
 target_include_directories(GalCoreABI PUBLIC

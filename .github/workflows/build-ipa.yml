@@ -6,7 +6,9 @@ on:
     paths-ignore:
       - 'deps/deps-manifest.json'
       - 'CoreABI/**'
+      - 'Cores/**'
       - 'Scripts/build-deps-ios.sh'
+      - 'Scripts/patch-*.py'
       - '.github/workflows/build-deps.yml'
   pull_request:
     branches: [ main ]
@@ -31,7 +33,7 @@ jobs:
   build-ipa:
     name: Build & Package Unsigned IPA
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
 
     steps:
@@ -41,7 +43,7 @@ jobs:
       - name: Compute Dependency Hash
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* Scripts/build-deps-ios.sh | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "Expected DEPS_HASH=${DEPS_HASH}"
 
@@ -65,12 +67,14 @@ jobs:
           tar -C prebuilt -xzf "prebuilt/${ASSET}"
           test -d prebuilt/xcframeworks/GalCoreABI.xcframework
           test -d prebuilt/xcframeworks/GalSharedDeps.xcframework
+          test -d prebuilt/xcframeworks/GalCoreONS.xcframework
+          test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
 
       - name: Tier 3 - Cold-Start Fallback Build Deps
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
         run: |
           echo "Prebuilt dependencies not yet cached or released; running cold-start build..."
-          brew install cmake ninja
+          brew install cmake ninja pkg-config
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
 
@@ -133,10 +137,10 @@ jobs:
           TIER="${{ github.event.inputs.signing_tier || 'free' }}"
           if [[ "${TIER}" == "paid" ]]; then
             XCODE_CONFIG="Release-HighMemory"
-            IPA_NAME="GalNexus-Phase1-PaidHighMem-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase2-PaidHighMem-unsigned.ipa"
           else
             XCODE_CONFIG="Release"
-            IPA_NAME="GalNexus-Phase1-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase2-unsigned.ipa"
           fi
           APP_BUNDLE="build/DerivedData/Build/Products/${XCODE_CONFIG}-iphoneos/GalNexus.app"
           bash Scripts/package-ipa.sh "${APP_BUNDLE}" "dist/${IPA_NAME}"
@@ -144,7 +148,7 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GalNexus-Phase1-unsigned-ipa
+          name: GalNexus-Phase2-unsigned-ipa
           path: |
             dist/*.ipa
             dist/*.ipa.sha256

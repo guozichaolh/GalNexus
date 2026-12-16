@@ -179,7 +179,7 @@ private struct VirtualKeyButton: View {
 
     var body: some View {
         Text(spec.label)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 15, weight: .bold, design: .rounded))
             .foregroundColor(.white)
             .frame(width: size, height: size)
             .background(isPressed ? Color.accentColor.opacity(0.85) : Color.black.opacity(0.45))

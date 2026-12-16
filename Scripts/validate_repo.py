@@ -22,6 +22,9 @@ REQUIRED_ABI_FUNCTIONS = [
     "gal_mmap_open_readonly",
     "gal_mmap_close",
     "gal_archive_list_entries",
+    "gal_sdl_host_submit_frame",
+    "gal_wasm_init",
+    "gal_media_open",
 ]
 
 
@@ -93,6 +96,15 @@ def check_yaml_files() -> None:
         if not (ROOT / rel).exists():
             fail(f"Path referenced by project.yml does not exist: {rel}")
 
+    for prebuilt_ref in [
+        "prebuilt/xcframeworks/GalCoreABI.xcframework",
+        "prebuilt/xcframeworks/GalCoreONS.xcframework",
+        "prebuilt/xcframeworks/GalCoreVNDS.xcframework",
+        "prebuilt/xcframeworks/GalSharedDeps.xcframework",
+    ]:
+        if prebuilt_ref not in proj_text:
+            fail(f"project.yml missing prebuilt framework reference: {prebuilt_ref}")
+
 
 def check_entitlements() -> None:
     free_path = ROOT / "Sources" / "GalNexus" / "Entitlements" / "GalNexus-FreeSideload.entitlements"
@@ -161,6 +173,8 @@ def check_swift_and_c_rules() -> None:
                 fail(f"{p}: {err}")
         if re.search(r"\bTODO\b|\bFIXME\b", raw_txt):
             fail(f"{p}: Forbidden TODO/FIXME found")
+        if "UI" in p.parts and ".caption2" in code_only:
+            fail(f"{p}: Forbidden tiny font .caption2 in UI view")
 
     for p in c_files:
         txt = p.read_text(encoding="utf-8")
@@ -170,6 +184,16 @@ def check_swift_and_c_rules() -> None:
             # Ensure gal_jit_probe.c never allocates or maps executable pages during probe
             if p.name == "gal_jit_probe.c":
                 fail(f"{p}: Probe must never call mmap/MAP_JIT/PROT_EXEC")
+
+    required_phase2 = [
+        ROOT / "Cores" / "GalCoreONS" / "gal_core_ons.cpp",
+        ROOT / "Cores" / "GalCoreVNDS" / "gal_core_vnds.cpp",
+        ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
+        ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
+    ]
+    for rp in required_phase2:
+        if not rp.exists():
+            fail(f"Missing required Phase 2 file: {rp}")
 
 
 def main() -> None:

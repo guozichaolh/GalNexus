@@ -6,7 +6,9 @@ on:
     paths:
       - 'deps/deps-manifest.json'
       - 'CoreABI/**'
+      - 'Cores/**'
       - 'Scripts/build-deps-ios.sh'
+      - 'Scripts/patch-*.py'
       - '.github/workflows/build-deps.yml'
   workflow_dispatch:
     inputs:
@@ -20,20 +22,22 @@ permissions:
 
 jobs:
   build-deps:
-    name: Cross-Compile iOS Deps & GalCoreABI
+    name: Cross-Compile iOS Deps & Native Cores
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Compute Dependency Hash
+      - name: Compute Dependency Hashes
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* Scripts/build-deps-ios.sh | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          TP_HASH=$(cat deps/deps-manifest.json CoreABI/sdl_driver/* Scripts/patch-sdl2-galnexus.py Scripts/patch-luajit-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
-          echo "Computed DEPS_HASH=${DEPS_HASH}"
+          echo "tp_hash=${TP_HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH}"
 
       - name: Restore Precompiled Deps Cache
         id: cache
@@ -43,26 +47,45 @@ jobs:
           path: prebuilt
           key: galnexus-deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}
 
+      - name: Restore Third-Party Stage Cache
+        id: tp_cache
+        if: steps.cache.outputs.cache-hit != 'true' && (${{ github.event_name != 'workflow_dispatch' || github.event.inputs.force_rebuild != 'true' }})
+        uses: actions/cache/restore@v4
+        with:
+          path: .thirdparty-cache
+          key: galnexus-thirdparty-v2-${{ steps.hash.outputs.tp_hash }}
+
       - name: Install Build Tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           brew update
-          brew install cmake ninja
+          brew install cmake ninja pkg-config
 
       - name: Build iOS Static Libraries & XCFrameworks
         if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GAL_THIRDPARTY_CACHE_DIR: ${{ github.workspace }}/.thirdparty-cache
         run: |
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
+
+      - name: Save Third-Party Stage Cache
+        if: steps.cache.outputs.cache-hit != 'true' && steps.tp_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .thirdparty-cache
+          key: galnexus-thirdparty-v2-${{ steps.hash.outputs.tp_hash }}
 
       - name: Verify XCFramework Outputs
         run: |
           test -d prebuilt/xcframeworks/GalCoreABI.xcframework
           test -d prebuilt/xcframeworks/GalSharedDeps.xcframework
+          test -d prebuilt/xcframeworks/GalCoreONS.xcframework
+          test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
           test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
           cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
 
-      - name: Save Deps Cache (on force rebuild)
+      - name: Save Deps Cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:

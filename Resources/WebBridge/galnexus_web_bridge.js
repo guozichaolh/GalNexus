@@ -446,10 +446,240 @@
     }
   };
 
+  /* ---- 7. Tyranor-Grade NW.js / Node.js fs & path Shim + Inline Video ---- */
+  function normalizeVirtualPath(inputPath) {
+    var raw = String(inputPath || "").replace(/\\/g, "/");
+    var isAbs = raw.charAt(0) === "/";
+    var parts = raw.split("/");
+    var stack = [];
+    for (var i = 0; i < parts.length; i++) {
+      var seg = parts[i];
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (stack.length > 0) stack.pop();
+      } else {
+        stack.push(seg);
+      }
+    }
+    var joined = stack.join("/");
+    return isAbs ? ("/" + joined) : (joined || ".");
+  }
+
+  function toRelativeGamePath(inputPath) {
+    var norm = normalizeVirtualPath(inputPath);
+    if (norm.indexOf("/__galnexus_root__/") === 0) {
+      return norm.slice("/__galnexus_root__/".length);
+    }
+    if (norm === "/__galnexus_root__") {
+      return "";
+    }
+    return norm.charAt(0) === "/" ? norm.slice(1) : norm;
+  }
+
+  function syncFSRequest(op, payload) {
+    try {
+      if (typeof global.XMLHttpRequest !== "function") return null;
+      var xhr = new global.XMLHttpRequest();
+      xhr.open("POST", "/__galnexus__/api/fs", false);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.send(JSON.stringify(Object.assign({ op: op }, payload || {})));
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+        return JSON.parse(xhr.responseText);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function setupNWJSShim() {
+    var pathShim = {
+      sep: "/",
+      delimiter: ":",
+      normalize: normalizeVirtualPath,
+      join: function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) {
+          if (arguments[i] !== undefined && arguments[i] !== null && String(arguments[i]) !== "") {
+            parts.push(String(arguments[i]));
+          }
+        }
+        return normalizeVirtualPath(parts.join("/"));
+      },
+      resolve: function () {
+        var base = "/__galnexus_root__";
+        for (var i = 0; i < arguments.length; i++) {
+          var p = String(arguments[i] || "");
+          if (!p) continue;
+          if (p.charAt(0) === "/") {
+            base = p;
+          } else {
+            base = base + "/" + p;
+          }
+        }
+        return normalizeVirtualPath(base);
+      },
+      dirname: function (p) {
+        var n = normalizeVirtualPath(p);
+        var idx = n.lastIndexOf("/");
+        if (idx <= 0) return idx === 0 ? "/" : ".";
+        return n.slice(0, idx);
+      },
+      basename: function (p, ext) {
+        var n = normalizeVirtualPath(p);
+        var idx = n.lastIndexOf("/");
+        var base = idx >= 0 ? n.slice(idx + 1) : n;
+        if (ext && base.slice(-ext.length) === ext) {
+          base = base.slice(0, base.length - ext.length);
+        }
+        return base;
+      },
+      extname: function (p) {
+        var base = pathShim.basename(p);
+        var dot = base.lastIndexOf(".");
+        return dot > 0 ? base.slice(dot) : "";
+      }
+    };
+
+    var fsShim = {
+      existsSync: function (targetPath) {
+        var res = syncFSRequest("exists", { path: toRelativeGamePath(targetPath) });
+        return Boolean(res && res.exists);
+      },
+      mkdirSync: function (targetPath) {
+        syncFSRequest("mkdir", { path: toRelativeGamePath(targetPath) });
+      },
+      readdirSync: function (targetPath) {
+        var res = syncFSRequest("readdir", { path: toRelativeGamePath(targetPath) });
+        return (res && Array.isArray(res.entries)) ? res.entries : [];
+      },
+      statSync: function (targetPath) {
+        var res = syncFSRequest("stat", { path: toRelativeGamePath(targetPath) });
+        var isDir = Boolean(res && res.isDirectory);
+        var sz = (res && typeof res.size === "number") ? res.size : 0;
+        return {
+          size: sz,
+          isFile: function () { return !isDir; },
+          isDirectory: function () { return isDir; }
+        };
+      },
+      readFileSync: function (targetPath, options) {
+        var enc = (typeof options === "string") ? options : (options && options.encoding) || "";
+        var wantsUTF8 = enc.toLowerCase().indexOf("utf") >= 0;
+        var res = syncFSRequest("readFile", {
+          path: toRelativeGamePath(targetPath),
+          encoding: wantsUTF8 ? "utf8" : "base64"
+        });
+        if (!res || !res.ok) {
+          throw new Error("ENOENT: no such file or directory, open '" + targetPath + "'");
+        }
+        if (wantsUTF8) {
+          return String(res.data || "");
+        }
+        if (typeof global.atob === "function") {
+          var bin = global.atob(String(res.data || ""));
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          return bytes;
+        }
+        return String(res.data || "");
+      },
+      writeFileSync: function (targetPath, data, options) {
+        var enc = (typeof options === "string") ? options : (options && options.encoding) || "";
+        var payload = data;
+        var mode = "utf8";
+        if (payload && typeof payload !== "string" && typeof global.btoa === "function") {
+          var arr = new Uint8Array(payload);
+          var raw = "";
+          for (var i = 0; i < arr.length; i++) {
+            raw += String.fromCharCode(arr[i]);
+          }
+          payload = global.btoa(raw);
+          mode = "base64";
+        } else {
+          payload = String(payload === undefined ? "" : payload);
+          mode = (enc && enc.toLowerCase() === "base64") ? "base64" : "utf8";
+        }
+        var res = syncFSRequest("writeFile", {
+          path: toRelativeGamePath(targetPath),
+          data: payload,
+          encoding: mode
+        });
+        if (!res || !res.ok) {
+          throw new Error("EIO: failed writing '" + targetPath + "'");
+        }
+      },
+      unlinkSync: function (targetPath) {
+        syncFSRequest("unlink", { path: toRelativeGamePath(targetPath) });
+      }
+    };
+
+    if (!global.process) {
+      global.process = {
+        platform: "win32",
+        versions: { node: "18.0.0", nw: "0.72.0" },
+        mainModule: { filename: "/__galnexus_root__/index.html" },
+        cwd: function () { return "/__galnexus_root__"; }
+      };
+    }
+    if (!global.nw) {
+      global.nw = {
+        App: {
+          dataPath: "/__galnexus_root__/save",
+          argv: [],
+          quit: function () { postNative({ type: "exit_requested" }); }
+        },
+        Window: {
+          get: function () {
+            return {
+              enterFullscreen: function () {},
+              leaveFullscreen: function () {},
+              resizeTo: function () {},
+              focus: function () {},
+              close: function () {}
+            };
+          }
+        }
+      };
+    }
+    if (typeof global.require !== "function") {
+      global.require = function (modName) {
+        switch (String(modName)) {
+          case "fs": return fsShim;
+          case "path": return pathShim;
+          case "nw.gui": return global.nw;
+          default: return {};
+        }
+      };
+    }
+    global.__galnexusNWShim = { fs: fsShim, path: pathShim };
+  }
+
+  function enforceInlineVideos() {
+    if (!global.document || typeof global.document.querySelectorAll !== "function") return;
+    var enforce = function () {
+      var vids = global.document.querySelectorAll("video");
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        if (v && typeof v.setAttribute === "function") {
+          v.setAttribute("playsinline", "");
+          v.setAttribute("webkit-playsinline", "");
+        }
+        if (v) v.playsInline = true;
+      }
+    };
+    enforce();
+    if (global.MutationObserver && global.document.documentElement) {
+      var vo = new global.MutationObserver(enforce);
+      vo.observe(global.document.documentElement, { childList: true, subtree: true });
+    }
+  }
+
   /* ---- Bootstrap ---- */
   setupLocalStorageBridge();
   setupIndexedDBBridge();
   setupAudioUnlock();
+  setupNWJSShim();
 
   if (global.addEventListener) {
     global.addEventListener("pagehide", flushAllLocalStorage);
@@ -465,10 +695,12 @@
       global.document.addEventListener("DOMContentLoaded", function () {
         injectStyles();
         setupTextHookObserver();
+        enforceInlineVideos();
       });
     } else {
       injectStyles();
       setupTextHookObserver();
+      enforceInlineVideos();
     }
   }
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,17 @@
+#ifndef GAL_NATIVE_CORES_H
+#define GAL_NATIVE_CORES_H
+
+#include "gal_core_abi.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+GAL_API gal_result_t gal_core_ons_register(void);
+GAL_API gal_result_t gal_core_vnds_register(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GAL_NATIVE_CORES_H */

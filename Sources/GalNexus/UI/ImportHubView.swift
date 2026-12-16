@@ -31,145 +31,158 @@ public struct ImportHubView: View {
 
     public var body: some View {
         NavigationStack {
-            List {
-                if let statusBanner {
-                    Section {
-                        HStack {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundColor(.green)
-                            Text(statusBanner)
-                                .font(.subheadline)
-                            Spacer()
-                            Button("查看游戏库") {
-                                onImportedGoToLibrary()
-                            }
-                            .font(.caption.bold())
-                        }
-                    }
-                }
+            ZStack {
+                AnimeBackdropView()
 
-                Section {
-                    Button {
-                        showFolderPicker = true
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("从「文件」App 原地挂载目录（零拷贝）")
-                                    .font(.headline)
-                                Text("通过安全作用域书签直接读取外部文件夹，不占用双倍存储空间。")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.title2)
-                                .foregroundColor(.accentColor)
-                        }
-                    }
-
-                    Picker("压缩包文件名编码", selection: $archiveEncoding) {
-                        ForEach(TextEncodingOption.allCases) { opt in
-                            Text(opt.displayName).tag(opt)
-                        }
-                    }
-
-                    Button {
-                        showArchivePicker = true
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("流式解压导入 ZIP / RAR / 7z / APK / XAPK")
-                                    .font(.headline)
-                                Text("64KB 分块直写磁盘 + APK 套壳自动拆包劫持至原生核心。")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: "doc.zipper")
-                                .font(.title2)
-                                .foregroundColor(.indigo)
-                        }
-                    }
-                    .disabled(archiveService.isExtracting)
-
-                    if archiveService.isExtracting {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                ProgressView()
-                                Text("正在解压：\(archiveService.currentEntryName)")
-                                    .font(.caption)
-                                    .lineLimit(1)
-                                Spacer()
-                                Button("取消", role: .destructive) {
-                                    archiveService.cancelCurrentExtraction()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if let statusBanner {
+                            AnimeGlassCard {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 24))
+                                        .foregroundColor(AnimeColors.mintEmerald)
+                                    Text(statusBanner)
+                                        .font(AnimeFont.bodyBold)
+                                        .foregroundColor(AnimeColors.textPrimary)
+                                    Spacer()
+                                    Button("去游玩") {
+                                        onImportedGoToLibrary()
+                                    }
+                                    .buttonStyle(AnimePrimaryButtonStyle())
                                 }
-                                .font(.caption.bold())
                             }
-                            Text("已解包 \(archiveService.entriesExtracted) 个文件 · \(ByteCountFormatter.string(fromByteCount: Int64(archiveService.bytesWritten), countStyle: .file))")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
                         }
-                        .padding(.vertical, 4)
-                    }
-                } header: {
-                    Text("本地导入")
-                }
 
-                Section {
-                    Toggle("启动局域网 Wi-Fi & WebDAV 传包服务", isOn: Binding(
-                        get: { wifiServer.isRunning },
-                        set: { enabled in
-                            if enabled { wifiServer.start() } else { wifiServer.stop() }
-                        }
-                    ))
+                        AnimeGlassCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Label("本地导入与零拷贝挂载", systemImage: "folder.badge.plus")
+                                    .font(AnimeFont.sectionTitle)
+                                    .foregroundColor(AnimeColors.sakuraPink)
 
-                    if wifiServer.isRunning {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("网页上传地址")
-                                    .font(.caption.bold())
-                                Spacer()
-                                Text(wifiServer.serverURLString)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                            }
-                            HStack {
-                                Text("WebDAV 挂载地址")
-                                    .font(.caption.bold())
-                                Spacer()
-                                Text(wifiServer.webDAVURLString)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                            }
-                            Button("复制网页上传地址") {
-                                UIPasteboard.general.string = wifiServer.serverURLString
-                            }
-                            .font(.caption.bold())
-                        }
-                    }
+                                Text("从「文件」App 原地读取游戏目录不占用双倍存储；或流式解压 ZIP / RAR / 7z / APK / XAPK。")
+                                    .font(AnimeFont.body)
+                                    .foregroundColor(AnimeColors.textSecondary)
 
-                    if !wifiServer.receivedFiles.isEmpty {
-                        ForEach(wifiServer.receivedFiles) { file in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(file.fileName)
-                                        .font(.subheadline)
-                                    Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                HStack {
+                                    Text("压缩包编码")
+                                        .font(AnimeFont.bodyBold)
+                                        .foregroundColor(AnimeColors.textPrimary)
+                                    Spacer()
+                                    Picker("压缩包文件名编码", selection: $archiveEncoding) {
+                                        ForEach(TextEncodingOption.allCases) { opt in
+                                            Text(opt.displayName).tag(opt)
+                                        }
+                                    }
+                                    .tint(AnimeColors.skyCyan)
                                 }
-                                Spacer()
-                                Button("导入") {
-                                    importInboxFile(file.fileURL)
+
+                                Button {
+                                    showFolderPicker = true
+                                } label: {
+                                    Label("原地挂载游戏文件夹（零拷贝）", systemImage: "folder.fill")
+                                        .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.starlightViolet, AnimeColors.skyCyan]))
+
+                                Button {
+                                    showArchivePicker = true
+                                } label: {
+                                    Label("流式解压 ZIP / RAR / 7z / APK", systemImage: "doc.zipper")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(AnimePrimaryButtonStyle())
+                                .disabled(archiveService.isExtracting)
+
+                                if archiveService.isExtracting {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack {
+                                            ProgressView()
+                                                .tint(AnimeColors.sakuraPink)
+                                            Text("正在解包：\(archiveService.currentEntryName)")
+                                                .font(AnimeFont.bodyBold)
+                                                .foregroundColor(AnimeColors.textPrimary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Button("取消", role: .destructive) {
+                                                archiveService.cancelCurrentExtraction()
+                                            }
+                                            .font(AnimeFont.badge)
+                                        }
+                                        Text("已解包 \(archiveService.entriesExtracted) 个文件 · \(ByteCountFormatter.string(fromByteCount: Int64(archiveService.bytesWritten), countStyle: .file))")
+                                            .font(AnimeFont.subheadline)
+                                            .foregroundColor(AnimeColors.textSecondary)
+                                    }
+                                    .padding(12)
+                                    .background(AnimeColors.pillSurface, in: RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                        }
+
+                        AnimeGlassCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Toggle(isOn: Binding(
+                                    get: { wifiServer.isRunning },
+                                    set: { enabled in
+                                        if enabled { wifiServer.start() } else { wifiServer.stop() }
+                                    }
+                                )) {
+                                    Label("局域网 Wi-Fi & WebDAV 传包", systemImage: "wifi")
+                                        .font(AnimeFont.sectionTitle)
+                                        .foregroundColor(AnimeColors.skyCyan)
+                                }
+                                .tint(AnimeColors.sakuraPink)
+
+                                Text("同一 Wi-Fi 下使用电脑浏览器访问上传页，或在资源管理器 / Finder 挂载 WebDAV 传整文件夹游戏。")
+                                    .font(AnimeFont.body)
+                                    .foregroundColor(AnimeColors.textSecondary)
+
+                                if wifiServer.isRunning {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        urlRow(title: "网页上传", value: wifiServer.serverURLString)
+                                        urlRow(title: "WebDAV", value: wifiServer.webDAVURLString)
+                                        Button {
+                                            UIPasteboard.general.string = wifiServer.serverURLString
+                                            statusBanner = "已复制网页上传地址"
+                                        } label: {
+                                            Label("复制网页上传地址", systemImage: "doc.on.doc")
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.skyCyan, AnimeColors.starlightViolet]))
+                                    }
+                                    .padding(12)
+                                    .background(AnimeColors.pillSurface, in: RoundedRectangle(cornerRadius: 14))
+                                }
+
+                                if !wifiServer.receivedFiles.isEmpty {
+                                    Divider()
+                                    Text("Inbox 已接收文件")
+                                        .font(AnimeFont.cardTitle)
+                                        .foregroundColor(AnimeColors.textPrimary)
+                                    ForEach(wifiServer.receivedFiles) { file in
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(file.fileName)
+                                                    .font(AnimeFont.bodyBold)
+                                                    .foregroundColor(AnimeColors.textPrimary)
+                                                Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
+                                                    .font(AnimeFont.badge)
+                                                    .foregroundColor(AnimeColors.textSecondary)
+                                            }
+                                            Spacer()
+                                            Button("导入") {
+                                                importInboxFile(file.fileURL)
+                                            }
+                                            .buttonStyle(AnimePrimaryButtonStyle())
+                                        }
+                                        .padding(10)
+                                        .background(AnimeColors.pillSurface, in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                }
                             }
                         }
                     }
-                } header: {
-                    Text("Wi-Fi 传包与 WebDAV")
-                } footer: {
-                    Text("在同一 Wi-Fi 下使用电脑浏览器访问网页上传地址，或在 macOS Finder / Windows 文件管理器挂载 WebDAV 目录传入整文件夹游戏。")
+                    .padding(16)
                 }
             }
             .navigationTitle("导入中心")
@@ -191,6 +204,19 @@ public struct ImportHubView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+        }
+    }
+
+    private func urlRow(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(AnimeFont.bodyBold)
+                .foregroundColor(AnimeColors.textPrimary)
+            Spacer()
+            Text(value)
+                .font(AnimeFont.mono)
+                .foregroundColor(AnimeColors.mintEmerald)
+                .textSelection(.enabled)
         }
     }
 
@@ -220,7 +246,7 @@ public struct ImportHubView: View {
                     library: library,
                     preferredEncoding: archiveEncoding
                 )
-                statusBanner = "解压导入成功：「\(entry.title)」(\(entry.effectiveEngine.shortBadge))"
+                statusBanner = "导入成功：「\(entry.title)」(\(entry.effectiveEngine.shortBadge))"
             } catch {
                 errorMessage = error.localizedDescription
             }

@@ -215,6 +215,17 @@ public final class LocalGameHTTPServer {
             return
         }
 
+        // Sandboxed NW.js / Node.js fs compatibility endpoint (Tyranor-grade PC RPG Maker MV/MZ plugin support)
+        if req.path == "/__galnexus__/api/fs" {
+            guard req.method == "POST" else {
+                sendSimpleResponse(conn, status: "405 Method Not Allowed", contentType: "text/plain", body: Data())
+                return
+            }
+            let (status, jsonData) = handleSandboxedFSRequest(req.body)
+            sendSimpleResponse(conn, status: status, contentType: "application/json; charset=utf-8", body: jsonData)
+            return
+        }
+
         // Custom user font serving under /__galnexus__/fonts/<name>
         if req.path.hasPrefix("/__galnexus__/fonts/") {
             let fontName = String(req.path.dropFirst("/__galnexus__/fonts/".count)).removingPercentEncoding ?? ""
@@ -454,6 +465,117 @@ public final class LocalGameHTTPServer {
             return nil
         }
         return start...min(requestedEnd, totalSize - 1)
+    }
+
+    private func handleSandboxedFSRequest(_ body: Data) -> (String, Data) {
+        func jsonData(_ dict: [String: Any]) -> Data {
+            (try? JSONSerialization.data(withJSONObject: dict, options: [])) ?? Data("{\"ok\":false}".utf8)
+        }
+
+        guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let op = obj["op"] as? String else {
+            return ("400 Bad Request", jsonData(["ok": false, "error": "invalid_json"]))
+        }
+
+        let relRaw = (obj["path"] as? String ?? "").replacingOccurrences(of: "\\", with: "/")
+        if Self.containsPathTraversal(relRaw) {
+            return ("403 Forbidden", jsonData(["ok": false, "error": "path_traversal_denied"]))
+        }
+
+        let components = relRaw.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." }
+        let cleanRel = components.joined(separator: "/")
+
+        let nwfsRoot = saveStore.storageDirectory.appendingPathComponent("nwfs", isDirectory: true).standardizedFileURL
+        try? FileManager.default.createDirectory(at: nwfsRoot, withIntermediateDirectories: true)
+
+        let overlayURL = components.reduce(nwfsRoot) { $0.appendingPathComponent($1) }.standardizedFileURL
+        guard overlayURL.path == nwfsRoot.path || overlayURL.path.hasPrefix(nwfsRoot.path + "/") else {
+            return ("403 Forbidden", jsonData(["ok": false, "error": "outside_sandbox"]))
+        }
+
+        let fm = FileManager.default
+        let resolvedReadURL: URL? = {
+            if fm.fileExists(atPath: overlayURL.path) {
+                return overlayURL
+            }
+            if cleanRel.isEmpty { return rootURL }
+            return resolveSafeFile(relativePath: cleanRel, under: rootURL, allowCaseInsensitive: true)
+                ?? components.reduce(rootURL) { $0.appendingPathComponent($1) }.standardizedFileURL
+        }()
+
+        switch op {
+        case "exists":
+            if let readURL = resolvedReadURL, fm.fileExists(atPath: readURL.path) {
+                return ("200 OK", jsonData(["ok": true, "exists": true]))
+            }
+            return ("200 OK", jsonData(["ok": true, "exists": false]))
+
+        case "mkdir":
+            do {
+                try fm.createDirectory(at: overlayURL, withIntermediateDirectories: true)
+                return ("200 OK", jsonData(["ok": true]))
+            } catch {
+                return ("500 Internal Server Error", jsonData(["ok": false, "error": error.localizedDescription]))
+            }
+
+        case "stat":
+            guard let readURL = resolvedReadURL else {
+                return ("200 OK", jsonData(["ok": false]))
+            }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: readURL.path, isDirectory: &isDir) else {
+                return ("200 OK", jsonData(["ok": false]))
+            }
+            let sz = (try? fm.attributesOfItem(atPath: readURL.path)[.size] as? NSNumber)?.intValue ?? 0
+            return ("200 OK", jsonData(["ok": true, "isFile": !isDir.boolValue, "isDirectory": isDir.boolValue, "size": sz]))
+
+        case "readdir":
+            var names = Set<String>()
+            let gameCandidate = components.reduce(rootURL) { $0.appendingPathComponent($1) }.standardizedFileURL
+            for dirURL in [gameCandidate, overlayURL] {
+                if let children = try? fm.contentsOfDirectory(atPath: dirURL.path) {
+                    for child in children { names.insert(child) }
+                }
+            }
+            return ("200 OK", jsonData(["ok": true, "entries": Array(names).sorted()]))
+
+        case "readFile":
+            guard let readURL = resolvedReadURL,
+                  let data = try? Data(contentsOf: readURL) else {
+                return ("200 OK", jsonData(["ok": false, "error": "enoent"]))
+            }
+            let enc = (obj["encoding"] as? String ?? "base64").lowercased()
+            if enc == "utf8", let text = String(data: data, encoding: .utf8) {
+                return ("200 OK", jsonData(["ok": true, "data": text]))
+            }
+            return ("200 OK", jsonData(["ok": true, "data": data.base64EncodedString()]))
+
+        case "writeFile":
+            let enc = (obj["encoding"] as? String ?? "utf8").lowercased()
+            let strData = obj["data"] as? String ?? ""
+            let writeBytes: Data
+            if enc == "base64", let decoded = Data(base64Encoded: strData) {
+                writeBytes = decoded
+            } else {
+                writeBytes = Data(strData.utf8)
+            }
+            do {
+                try fm.createDirectory(at: overlayURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try writeBytes.write(to: overlayURL, options: .atomic)
+                return ("200 OK", jsonData(["ok": true]))
+            } catch {
+                return ("500 Internal Server Error", jsonData(["ok": false, "error": error.localizedDescription]))
+            }
+
+        case "unlink":
+            if fm.fileExists(atPath: overlayURL.path) {
+                try? fm.removeItem(at: overlayURL)
+            }
+            return ("200 OK", jsonData(["ok": true]))
+
+        default:
+            return ("400 Bad Request", jsonData(["ok": false, "error": "unsupported_op"]))
+        }
     }
 
     private func sendSimpleResponse(

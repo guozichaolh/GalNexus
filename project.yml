@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -36,9 +36,27 @@ targets:
     dependencies:
       - framework: prebuilt/xcframeworks/GalCoreABI.xcframework
         embed: false
+      - framework: prebuilt/xcframeworks/GalCoreONS.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreVNDS.xcframework
+        embed: false
       - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
         embed: false
       - sdk: libc++.tbd
+      - sdk: libbz2.tbd
+      - sdk: libiconv.tbd
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudio.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreHaptics.framework
+      - sdk: CoreMotion.framework
+      - sdk: CoreVideo.framework
+      - sdk: GameController.framework
+      - sdk: ImageIO.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.app

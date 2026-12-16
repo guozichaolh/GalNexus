@@ -31,12 +31,29 @@ public final class GalCoreBridge: ObservableObject {
     @Published public private(set) var dialogueHistory: [DialogueHookEvent] = []
     @Published public private(set) var registeredCores: [RegisteredCoreInfo] = []
     @Published public private(set) var isNativeCoreActive: Bool = false
+    @Published public private(set) var isWAMRSandboxReady: Bool = false
 
     private var activeHandle: OpaquePointer?
     private let maxHistoryCount = 200
 
     public init() {
+        registerBuiltinNativeCores()
+        probeWAMRSandbox()
         refreshRegisteredCores()
+    }
+
+    public func registerBuiltinNativeCores() {
+        _ = gal_core_ons_register()
+        _ = gal_core_vnds_register()
+    }
+
+    public func probeWAMRSandbox() {
+        if gal_wasm_init(false, 32) == GAL_OK {
+            isWAMRSandboxReady = true
+            gal_wasm_shutdown()
+        } else {
+            isWAMRSandboxReady = false
+        }
     }
 
     public func refreshRegisteredCores() {

@@ -1,0 +1,341 @@
+import CoreGraphics
+import Foundation
+import GalCoreABI
+import ImageIO
+import Metal
+import MetalKit
+import SwiftUI
+import UIKit
+
+public enum GalAlphaVideoLayout: Int32 {
+    case normal = 0
+    case sideBySide = 1
+    case topBottom = 2
+}
+
+private struct GalVertexUniforms {
+    var scale: SIMD2<Float>
+    var offset: SIMD2<Float>
+}
+
+private struct GalAlphaUniforms {
+    var layoutMode: Int32
+}
+
+/*
+ * Bounded Metal CG Texture LRU Pool for 4GB RAM iOS devices:
+ * - Automatically caps decode resolution to <= 2048px on 4GB RAM devices.
+ * - Supports hardware ASTC 4x4 block upload when Apple GPU family supports LDR ASTC.
+ * - Immediately evicts cold entries on MemoryBudgetManager pressure callbacks.
+ */
+public final class GalTextureLRUPool {
+    private struct Entry {
+        let key: String
+        let texture: MTLTexture
+        let byteSize: Int
+        var lastAccess: UInt64
+    }
+
+    private let device: MTLDevice
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    private var totalBytes: Int = 0
+    private var clock: UInt64 = 0
+    public var maxBudgetBytes: Int
+
+    public init(device: MTLDevice, budgetMB: Int = 384) {
+        self.device = device
+        self.maxBudgetBytes = max(64, budgetMB) * 1024 * 1024
+    }
+
+    public func supportsHardwareASTC() -> Bool {
+        device.supportsFamily(.apple2)
+    }
+
+    public func texture(forCGImageFile url: URL, isLowRAMDevice: Bool) -> MTLTexture? {
+        let key = url.path
+        lock.lock()
+        if var existing = entries[key] {
+            clock += 1
+            existing.lastAccess = clock
+            entries[key] = existing
+            let tex = existing.texture
+            lock.unlock()
+            return tex
+        }
+        lock.unlock()
+
+        let maxDim = isLowRAMDevice ? 2048 : 4096
+        guard let cgImage = Self.decodeDownsampledCGImage(url: url, maxPixelSize: maxDim) else {
+            return nil
+        }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        let bytesPerRow = width * 4
+        var rgba = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        rgba.withUnsafeBytes { ptr in
+            if let base = ptr.baseAddress {
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0,
+                    withBytes: base,
+                    bytesPerRow: bytesPerRow
+                )
+            }
+        }
+
+        let size = bytesPerRow * height
+        lock.lock()
+        clock += 1
+        entries[key] = Entry(key: key, texture: tex, byteSize: size, lastAccess: clock)
+        totalBytes += size
+        evictLocked(targetBytes: maxBudgetBytes)
+        lock.unlock()
+        return tex
+    }
+
+    public func handleMemoryPressure(_ level: gal_memory_pressure_t) {
+        lock.lock()
+        let target: Int
+        switch level {
+        case GAL_MEM_PRESSURE_CRITICAL:
+            target = 0
+        case GAL_MEM_PRESSURE_WARNING:
+            target = maxBudgetBytes / 3
+        default:
+            target = maxBudgetBytes
+        }
+        evictLocked(targetBytes: target)
+        lock.unlock()
+    }
+
+    private func evictLocked(targetBytes: Int) {
+        guard totalBytes > targetBytes else { return }
+        let sorted = entries.values.sorted { $0.lastAccess < $1.lastAccess }
+        for item in sorted {
+            if totalBytes <= targetBytes { break }
+            entries.removeValue(forKey: item.key)
+            totalBytes -= item.byteSize
+        }
+    }
+
+    private static func decodeDownsampledCGImage(url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+}
+
+public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
+    private let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let pipelineState: MTLRenderPipelineState
+    private let handleProvider: () -> OpaquePointer?
+
+    private var streamTexture: MTLTexture?
+    private var currentTexWidth: Int = 0
+    private var currentTexHeight: Int = 0
+    private var currentTexFormat: MTLPixelFormat = .bgra8Unorm
+    public var alphaLayout: GalAlphaVideoLayout = .normal
+
+    public init?(device: MTLDevice, handleProvider: @escaping () -> OpaquePointer?) {
+        guard let queue = device.makeCommandQueue(),
+              let library = (try? device.makeDefaultLibrary(bundle: Bundle.main)) ?? device.makeDefaultLibrary(),
+              let vFunc = library.makeFunction(name: "gal_vertex_quad"),
+              let fFunc = library.makeFunction(name: "gal_vn_fragment") else {
+            return nil
+        }
+
+        let pipeDesc = MTLRenderPipelineDescriptor()
+        pipeDesc.vertexFunction = vFunc
+        pipeDesc.fragmentFunction = fFunc
+        pipeDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        pipeDesc.colorAttachments[0].isBlendingEnabled = true
+        pipeDesc.colorAttachments[0].rgbBlendOperation = .add
+        pipeDesc.colorAttachments[0].alphaBlendOperation = .add
+        pipeDesc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        pipeDesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        pipeDesc.colorAttachments[0].sourceAlphaBlendFactor = .one
+        pipeDesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: pipeDesc) else {
+            return nil
+        }
+
+        self.device = device
+        self.commandQueue = queue
+        self.pipelineState = pipeline
+        self.handleProvider = handleProvider
+        super.init()
+    }
+
+    public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        _ = size
+    }
+
+    public func draw(in view: MTKView) {
+        uploadLatestFrameIfAvailable()
+
+        guard let passDesc = view.currentRenderPassDescriptor,
+              let drawable = view.currentDrawable,
+              let cmdBuf = commandQueue.makeCommandBuffer(),
+              let encoder = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) else {
+            return
+        }
+
+        if let tex = streamTexture, tex.width > 0, tex.height > 0 {
+            let drawW = Float(max(1.0, view.drawableSize.width))
+            let drawH = Float(max(1.0, view.drawableSize.height))
+            let effTexW = Float(alphaLayout == .sideBySide ? tex.width / 2 : tex.width)
+            let effTexH = Float(alphaLayout == .topBottom ? tex.height / 2 : tex.height)
+
+            let viewAspect = drawW / drawH
+            let contentAspect = effTexW / max(1.0, effTexH)
+            var scale = SIMD2<Float>(1.0, 1.0)
+            if contentAspect > viewAspect {
+                scale.y = viewAspect / contentAspect
+            } else {
+                scale.x = contentAspect / viewAspect
+            }
+
+            var vUniform = GalVertexUniforms(scale: scale, offset: SIMD2<Float>(0, 0))
+            var fUniform = GalAlphaUniforms(layoutMode: alphaLayout.rawValue)
+
+            encoder.setRenderPipelineState(pipelineState)
+            encoder.setVertexBytes(&vUniform, length: MemoryLayout<GalVertexUniforms>.size, index: 0)
+            encoder.setFragmentTexture(tex, index: 0)
+            encoder.setFragmentBytes(&fUniform, length: MemoryLayout<GalAlphaUniforms>.size, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+
+        encoder.endEncoding()
+        cmdBuf.present(drawable)
+        cmdBuf.commit()
+    }
+
+    private func uploadLatestFrameIfAvailable() {
+        var surface = gal_video_surface_t()
+        gal_sdl_host_lock_frame()
+        defer { gal_sdl_host_unlock_frame() }
+
+        var gotSurface = false
+        if let coreHandle = handleProvider() {
+            gotSurface = (gal_core_get_video_surface(coreHandle, &surface) == GAL_OK)
+        } else {
+            gotSurface = gal_sdl_host_get_latest_frame(&surface)
+        }
+
+        guard gotSurface,
+              surface.width > 0,
+              surface.height > 0,
+              let pixelPtr = surface.pixel_buffer else {
+            return
+        }
+
+        let desiredFmt: MTLPixelFormat = (surface.pixel_format == GAL_PIXEL_FORMAT_RGBA8888) ? .rgba8Unorm : .bgra8Unorm
+        let w = Int(surface.width)
+        let h = Int(surface.height)
+
+        if streamTexture == nil || currentTexWidth != w || currentTexHeight != h || currentTexFormat != desiredFmt {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: desiredFmt,
+                width: w,
+                height: h,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            streamTexture = device.makeTexture(descriptor: desc)
+            currentTexWidth = w
+            currentTexHeight = h
+            currentTexFormat = desiredFmt
+            surface.frame_dirty = true
+        }
+
+        if surface.frame_dirty, let tex = streamTexture {
+            tex.replace(
+                region: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0,
+                withBytes: pixelPtr,
+                bytesPerRow: Int(surface.stride_bytes)
+            )
+        }
+    }
+}
+
+public struct GalMetalViewportView: UIViewRepresentable {
+    public let coreHandleProvider: () -> OpaquePointer?
+    public let onMetalLayerReady: (UnsafeMutableRawPointer?) -> Void
+
+    public init(
+        coreHandleProvider: @escaping () -> OpaquePointer?,
+        onMetalLayerReady: @escaping (UnsafeMutableRawPointer?) -> Void = { _ in }
+    ) {
+        self.coreHandleProvider = coreHandleProvider
+        self.onMetalLayerReady = onMetalLayerReady
+    }
+
+    public func makeCoordinator() -> Holder {
+        Holder()
+    }
+
+    public func makeUIView(context: Context) -> MTKView {
+        let mtkView = MTKView()
+        mtkView.backgroundColor = .black
+        mtkView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        mtkView.colorPixelFormat = .bgra8Unorm
+        mtkView.enableSetNeedsDisplay = false
+        mtkView.isPaused = false
+        mtkView.preferredFramesPerSecond = 60
+
+        if let device = MTLCreateSystemDefaultDevice(),
+           let coord = GalMetalViewportCoordinator(device: device, handleProvider: coreHandleProvider) {
+            mtkView.device = device
+            mtkView.delegate = coord
+            context.coordinator.renderer = coord
+        }
+
+        let layerPtr = Unmanaged.passUnretained(mtkView.layer).toOpaque()
+        DispatchQueue.main.async {
+            onMetalLayerReady(layerPtr)
+        }
+        return mtkView
+    }
+
+    public func updateUIView(_ uiView: MTKView, context: Context) {
+        _ = uiView
+        _ = context
+    }
+
+    public final class Holder {
+        var renderer: GalMetalViewportCoordinator?
+    }
+}

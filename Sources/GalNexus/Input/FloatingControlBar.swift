@@ -69,22 +69,24 @@ public struct FloatingControlBar: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: isExpanded ? "chevron.up.circle.fill" : "slider.horizontal.3")
+                            .font(AnimeFont.bodyBold)
                         Text(isExpanded ? "收起" : "快捷栏")
-                            .font(.caption.bold())
+                            .font(AnimeFont.badge)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(AnimeColors.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AnimeColors.sakuraPink.opacity(0.55), lineWidth: 1))
                 }
                 .foregroundColor(.white)
 
                 Text(jitBadgeText)
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background((jitEnabled ? Color.green : Color.blue).opacity(0.65), in: Capsule())
+                    .font(AnimeFont.badge)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background((jitEnabled ? AnimeColors.mintEmerald : AnimeColors.skyCyan).opacity(0.8), in: Capsule())
                     .foregroundColor(.white)
 
                 Spacer()
@@ -126,20 +128,21 @@ public struct FloatingControlBar: View {
             }
 
             if textHookEnabled, let dialogue = latestDialogue {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     if !dialogue.speaker.isEmpty {
                         Text(dialogue.speaker)
-                            .font(.caption2.bold())
-                            .foregroundColor(.cyan)
+                            .font(AnimeFont.badge)
+                            .foregroundColor(AnimeColors.sakuraPink)
                     }
                     Text(dialogue.text)
-                        .font(.caption)
+                        .font(AnimeFont.subheadline)
                         .foregroundColor(.white)
-                        .lineLimit(2)
+                        .lineLimit(3)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(AnimeColors.cardSurface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(AnimeColors.starlightViolet.opacity(0.45), lineWidth: 1))
             }
         }
         .padding(.horizontal, 12)
@@ -148,16 +151,16 @@ public struct FloatingControlBar: View {
 
     private func hudButton(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(AnimeFont.badge)
             }
             .foregroundColor(.white)
-            .frame(minWidth: 50, minHeight: 42)
-            .padding(.horizontal, 6)
-            .background((active ? Color.accentColor : Color.white.opacity(0.14)), in: RoundedRectangle(cornerRadius: 10))
+            .frame(minWidth: 64, minHeight: 54)
+            .padding(.horizontal, 8)
+            .background((active ? AnimeColors.sakuraPink : Color.white.opacity(0.16)), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 

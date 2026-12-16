@@ -239,3 +239,52 @@ test("unlocks AudioContext and dispatches force_skip_video + cancel actions", ()
   assert.ok(dispatchedEvents.some((e) => e.type === "contextmenu"));
   assert.ok(dispatchedEvents.some((e) => e.type === "keydown" && e.key === "Escape"));
 });
+
+test("exposes Tyranor-grade NW.js fs/path/process/nw shim over /__galnexus__/api/fs", () => {
+  const { fakeWindow } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+
+  const virtualFS = new Map([["www/save/config.rpgsave", "eyJ2b2x1bWUiOjcwfQ=="]]);
+  fakeWindow.btoa = (s) => Buffer.from(s, "binary").toString("base64");
+  fakeWindow.atob = (s) => Buffer.from(s, "base64").toString("binary");
+  fakeWindow.XMLHttpRequest = class MockXHR {
+    open(method, url) {
+      this.method = method;
+      this.url = url;
+      this.status = 200;
+    }
+    setRequestHeader() {}
+    send(bodyText) {
+      assert.equal(this.url, "/__galnexus__/api/fs");
+      const req = JSON.parse(bodyText);
+      if (req.op === "exists") {
+        this.responseText = JSON.stringify({ ok: true, exists: virtualFS.has(req.path) });
+      } else if (req.op === "writeFile") {
+        const stored = req.encoding === "utf8" ? Buffer.from(req.data, "utf8").toString("base64") : req.data;
+        virtualFS.set(req.path, stored);
+        this.responseText = JSON.stringify({ ok: true });
+      } else if (req.op === "readFile") {
+        const b64 = virtualFS.get(req.path);
+        const out = req.encoding === "utf8" ? Buffer.from(b64, "base64").toString("utf8") : b64;
+        this.responseText = JSON.stringify({ ok: true, data: out });
+      } else {
+        this.responseText = JSON.stringify({ ok: true, entries: ["config.rpgsave"] });
+      }
+    }
+  };
+
+  assert.equal(typeof fakeWindow.require, "function");
+  const nodePath = fakeWindow.require("path");
+  const nodeFS = fakeWindow.require("fs");
+  assert.equal(nodePath.join("/__galnexus_root__", "www", "..", "save", "slot1.rpgsave"), "/__galnexus_root__/save/slot1.rpgsave");
+  assert.equal(nodeFS.existsSync("/__galnexus_root__/www/save/config.rpgsave"), true);
+
+  nodeFS.writeFileSync("/__galnexus_root__/www/save/file2.rpgsave", "{\"chapter\":5}", "utf8");
+  assert.equal(nodeFS.readFileSync("/__galnexus_root__/www/save/file2.rpgsave", "utf8"), "{\"chapter\":5}");
+  assert.equal(fakeWindow.process.cwd(), "/__galnexus_root__");
+  assert.ok(fakeWindow.nw.App);
+});

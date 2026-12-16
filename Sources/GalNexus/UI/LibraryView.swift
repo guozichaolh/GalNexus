@@ -3,6 +3,7 @@ import SwiftUI
 public struct LibraryView: View {
     @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var jitManager: GalJITManager
+    @EnvironmentObject private var artworkService: AnimeArtworkService
     @Binding public var selectedTab: Int
 
     @State private var searchText: String = ""
@@ -10,6 +11,10 @@ public struct LibraryView: View {
     @State private var activePlayGame: GameEntry?
     @State private var editingGame: GameEntry?
     @State private var alertMessage: String?
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 170, maximum: 280), spacing: 14)
+    ]
 
     public init(selectedTab: Binding<Int>) {
         self._selectedTab = selectedTab
@@ -31,67 +36,63 @@ public struct LibraryView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                campFilterStrip
+            ZStack {
+                AnimeBackdropView()
 
-                if filteredGames.isEmpty {
-                    emptyStateView
-                } else {
-                    List {
-                        ForEach(filteredGames) { game in
-                            GameRowCard(game: game) {
-                                activePlayGame = game
-                            } onEdit: {
-                                editingGame = game
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    library.deleteGame(id: game.id, deleteSaveData: false)
-                                } label: {
-                                    Label("移除", systemImage: "trash")
-                                }
-                                Button {
-                                    editingGame = game
-                                } label: {
-                                    Label("设置", systemImage: "slider.horizontal.3")
-                                }
-                                .tint(.indigo)
-                            }
-                            .contextMenu {
-                                Button {
-                                    activePlayGame = game
-                                } label: {
-                                    Label("启动游戏", systemImage: "play.fill")
-                                }
-                                Button {
-                                    editingGame = game
-                                } label: {
-                                    Label("引擎覆写 / 编码 / 手势", systemImage: "slider.horizontal.3")
-                                }
-                                Button {
-                                    do {
-                                        try library.rescanEngine(for: game.id)
-                                    } catch {
-                                        alertMessage = error.localizedDescription
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        animeHeroBanner
+                        campFilterStrip
+
+                        if filteredGames.isEmpty {
+                            emptyStateView
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 14) {
+                                ForEach(filteredGames) { game in
+                                    AnimeGameGridCard(game: game) {
+                                        activePlayGame = game
+                                    } onEdit: {
+                                        editingGame = game
                                     }
-                                } label: {
-                                    Label("重新识别引擎", systemImage: "arrow.clockwise")
-                                }
-                                Divider()
-                                Button(role: .destructive) {
-                                    library.deleteGame(id: game.id, deleteSaveData: false)
-                                } label: {
-                                    Label("从库中移除（保留存档）", systemImage: "trash")
-                                }
-                                Button(role: .destructive) {
-                                    library.deleteGame(id: game.id, deleteSaveData: true)
-                                } label: {
-                                    Label("彻底移除（含本地存档）", systemImage: "trash.slash")
+                                    .contextMenu {
+                                        Button {
+                                            activePlayGame = game
+                                        } label: {
+                                            Label("启动游戏", systemImage: "play.fill")
+                                        }
+                                        Button {
+                                            editingGame = game
+                                        } label: {
+                                            Label("引擎覆写 / 编码 / 手势", systemImage: "slider.horizontal.3")
+                                        }
+                                        Button {
+                                            do {
+                                                try library.rescanEngine(for: game.id)
+                                            } catch {
+                                                alertMessage = error.localizedDescription
+                                            }
+                                        } label: {
+                                            Label("重新识别引擎", systemImage: "arrow.clockwise")
+                                        }
+                                        Divider()
+                                        Button(role: .destructive) {
+                                            library.deleteGame(id: game.id, deleteSaveData: false)
+                                        } label: {
+                                            Label("从库中移除（保留存档）", systemImage: "trash")
+                                        }
+                                        Button(role: .destructive) {
+                                            library.deleteGame(id: game.id, deleteSaveData: true)
+                                        } label: {
+                                            Label("彻底移除（含本地存档）", systemImage: "trash.slash")
+                                        }
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 24)
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .padding(.top, 8)
                 }
             }
             .navigationTitle("GalNexus")
@@ -101,16 +102,11 @@ public struct LibraryView: View {
                     Button {
                         selectedTab = 2
                     } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(jitManager.isEffectivelyEnabled ? Color.green : Color.blue)
-                                .frame(width: 8, height: 8)
-                            Text(jitManager.badgeText)
-                                .font(.caption.bold())
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(.secondarySystemBackground), in: Capsule())
+                        AnimePillBadge(
+                            jitManager.badgeText,
+                            tint: jitManager.isEffectivelyEnabled ? AnimeColors.mintEmerald : AnimeColors.skyCyan,
+                            systemImage: jitManager.isEffectivelyEnabled ? "bolt.fill" : "shield.fill"
+                        )
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -118,7 +114,8 @@ public struct LibraryView: View {
                         selectedTab = 1
                     } label: {
                         Image(systemName: "plus.circle.fill")
-                            .font(.title3)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(AnimeColors.sakuraPink)
                     }
                 }
             }
@@ -139,9 +136,87 @@ public struct LibraryView: View {
         }
     }
 
+    private var animeHeroBanner: some View {
+        ZStack(alignment: .bottomLeading) {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        AnimeColors.sakuraPink.opacity(0.42),
+                        AnimeColors.starlightViolet.opacity(0.48),
+                        AnimeColors.canvasBottom
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                if artworkService.isEnabled, let heroImg = artworkService.heroImage {
+                    Image(uiImage: heroImg)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .frame(height: 196)
+            .clipped()
+
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.78)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center) {
+                    Text("全能多引擎运行器")
+                        .font(AnimeFont.heroTitle)
+                        .foregroundColor(.white)
+
+                    Spacer()
+
+                    if artworkService.isEnabled {
+                        Button {
+                            Task { await artworkService.refreshHeroArtwork() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: artworkService.isLoadingHero ? "hourglass" : "sparkles")
+                                    .font(AnimeFont.badge)
+                                Text("换一张")
+                                    .font(AnimeFont.badge)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                            .overlay(Capsule().strokeBorder(AnimeColors.sakuraPink.opacity(0.7), lineWidth: 1))
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    AnimePillBadge("在库 \(library.games.count) 作", tint: AnimeColors.sakuraPink, systemImage: "gamecontroller.fill")
+                    AnimePillBadge("Web + ONS + VNDS 就绪", tint: AnimeColors.starlightViolet)
+                }
+
+                if artworkService.isEnabled, let artist = artworkService.heroArtwork?.artistName, !artist.isEmpty {
+                    Text("立绘画师：\(artist)")
+                        .font(AnimeFont.badge)
+                        .foregroundColor(Color.white.opacity(0.86))
+                        .lineLimit(1)
+                }
+            }
+            .padding(18)
+        }
+        .frame(height: 196)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(AnimeColors.sakuraPink.opacity(0.5), lineWidth: 1.4)
+        )
+        .padding(.horizontal, 16)
+    }
+
     private var campFilterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 filterChip(title: "全部 (\(library.games.count))", camp: nil)
                 filterChip(title: "阵营 A · Web", camp: .campA)
                 filterChip(title: "阵营 B · 开源", camp: .campB)
@@ -152,7 +227,6 @@ public struct LibraryView: View {
                 filterChip(title: "Tier 3 · Android", camp: .tier3Android)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
     }
 
@@ -162,106 +236,107 @@ public struct LibraryView: View {
             filterCamp = camp
         } label: {
             Text(title)
-                .font(.caption.bold())
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(selected ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
-                .foregroundColor(selected ? .white : .primary)
+                .font(AnimeFont.badge)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    selected
+                        ? AnyShapeStyle(LinearGradient(colors: [AnimeColors.sakuraPink, AnimeColors.starlightViolet], startPoint: .leading, endPoint: .trailing))
+                        : AnyShapeStyle(AnimeColors.pillSurface),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(selected ? Color.white.opacity(0.5) : AnimeColors.starlightViolet.opacity(0.35), lineWidth: 1)
+                )
+                .foregroundColor(AnimeColors.textPrimary)
         }
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "sparkles.tv")
-                .font(.system(size: 52))
-                .foregroundStyle(.secondary)
-            Text("暂无游戏")
-                .font(.title3.bold())
-            Text("支持从「文件」App 原地零拷贝挂载游戏目录、流式解压 ZIP/RAR/7z，或通过局域网 Wi-Fi / WebDAV 传包。")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 36)
-            Button {
-                selectedTab = 1
-            } label: {
-                Label("前往导入游戏", systemImage: "square.and.arrow.down")
-                    .font(.headline)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
+        AnimeGlassCard(padding: 26) {
+            VStack(spacing: 16) {
+                Image(systemName: "sparkles.tv.fill")
+                    .font(.system(size: 54))
+                    .foregroundStyle(
+                        LinearGradient(colors: [AnimeColors.sakuraPink, AnimeColors.starlightViolet], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                Text("还没有游戏哦")
+                    .font(AnimeFont.pageTitle)
+                    .foregroundColor(AnimeColors.textPrimary)
+                Text("支持「文件」零拷贝挂载、ZIP/RAR/7z/APK 流式拆包、以及局域网 Wi-Fi / WebDAV 一键传包。")
+                    .font(AnimeFont.body)
+                    .foregroundColor(AnimeColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    selectedTab = 1
+                } label: {
+                    Label("前往导入第一部作品", systemImage: "square.and.arrow.down.fill")
+                }
+                .buttonStyle(AnimePrimaryButtonStyle())
             }
-            .buttonStyle(.borderedProminent)
-            Spacer()
+            .frame(maxWidth: .infinity)
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
     }
 }
 
-private struct GameRowCard: View {
+private struct AnimeGameGridCard: View {
     let game: GameEntry
     let onPlay: () -> Void
     let onEdit: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(game.effectiveEngine.isPlayableInCurrentBuild ? Color.accentColor.opacity(0.18) : Color.orange.opacity(0.15))
-                    .frame(width: 52, height: 52)
-                Text(game.effectiveEngine.shortBadge)
-                    .font(.caption2.bold())
-                    .foregroundColor(game.effectiveEngine.isPlayableInCurrentBuild ? .accentColor : .orange)
-            }
+        AnimeGlassCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                AnimeCoverArtworkView(game: game, resolvedRootURL: game.resolveURL())
+                    .frame(height: 126)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .onTapGesture(perform: onPlay)
 
-            VStack(alignment: .leading, spacing: 4) {
                 Text(game.title)
-                    .font(.headline)
+                    .font(AnimeFont.cardTitle)
+                    .foregroundColor(AnimeColors.textPrimary)
+                    .lineLimit(2)
+                    .frame(minHeight: 44, alignment: .topLeading)
+
+                Text(game.effectiveEngine.displayName)
+                    .font(AnimeFont.badge)
+                    .foregroundColor(AnimeColors.textSecondary)
                     .lineLimit(1)
 
-                HStack(spacing: 6) {
-                    Text(game.effectiveEngine.displayName)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    if game.manualEngineOverride != nil {
-                        Text("手动覆写")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.purple.opacity(0.2), in: Capsule())
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    Label(game.storageMode == .securityScopedBookmark ? "原地书签" : "本地沙盒",
-                          systemImage: game.storageMode == .securityScopedBookmark ? "link" : "internaldrive")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Text("·")
-                        .foregroundColor(.secondary)
+                HStack(spacing: 8) {
                     Text(game.effectiveEngine.targetPhaseLabel)
-                        .font(.caption2.bold())
-                        .foregroundColor(game.effectiveEngine.isPlayableInCurrentBuild ? .green : .orange)
+                        .font(AnimeFont.badge)
+                        .foregroundColor(game.effectiveEngine.isPlayableInCurrentBuild ? AnimeColors.mintEmerald : AnimeColors.amberStar)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Button(action: onEdit) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(AnimeColors.textSecondary)
+                            .frame(width: 36, height: 36)
+                            .background(AnimeColors.pillSurface, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onPlay) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                game.effectiveEngine.isPlayableInCurrentBuild
+                                    ? LinearGradient(colors: [AnimeColors.sakuraPink, AnimeColors.starlightViolet], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    : LinearGradient(colors: [Color.gray, Color.gray.opacity(0.7)], startPoint: .top, endPoint: .bottom),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-
-            Spacer()
-
-            Button(action: onEdit) {
-                Image(systemName: "gearshape")
-                    .foregroundColor(.secondary)
-                    .padding(6)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onPlay) {
-                Image(systemName: "play.fill")
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
-                    .background(game.effectiveEngine.isPlayableInCurrentBuild ? Color.accentColor : Color.gray, in: Circle())
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.vertical, 4)
     }
 }

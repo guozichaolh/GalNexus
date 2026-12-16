@@ -10,6 +10,7 @@ public final class AppContainer: ObservableObject {
     public let libraryStore: GameLibraryStore
     public let archiveService: ArchiveImportService
     public let wifiServer: WiFiTransferServer
+    public let artworkService: AnimeArtworkService
 
     public init() {
         self.coreBridge = GalCoreBridge()
@@ -19,6 +20,7 @@ public final class AppContainer: ObservableObject {
         self.libraryStore = GameLibraryStore()
         self.archiveService = ArchiveImportService()
         self.wifiServer = WiFiTransferServer()
+        self.artworkService = AnimeArtworkService()
     }
 
     public func handleScenePhaseChange(isActive: Bool, isBackground: Bool) {

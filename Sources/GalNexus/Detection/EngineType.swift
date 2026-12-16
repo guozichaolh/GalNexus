@@ -191,7 +191,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
     }
 
     public var isPlayableInCurrentBuild: Bool {
-        camp == .campA
+        camp == .campA || self == .onscripter || self == .ponscripter || self == .vnds
     }
 
     public var targetPhaseLabel: String {
@@ -199,7 +199,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         case .campA: return "Phase 1 · 已就绪"
         case .campB:
             switch self {
-            case .onscripter, .ponscripter, .vnds: return "Phase 2"
+            case .onscripter, .ponscripter, .vnds: return "Phase 2 · 已就绪"
             case .kirikiri2, .kirikiriZ: return "Phase 3"
             case .renpy: return "Phase 4"
             default: return "Phase 2"
@@ -216,8 +216,9 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .tyranoscript, .rpgMakerMV, .rpgMakerMZ, .webgal, .monogatari, .twine, .lightVNWeb, .constructHTML5:
             return "galnexus.wkwebview.camp_a"
-        case .onscripter, .ponscripter: return "galnexus.onscripter_yuri"
-        case .vnds: return "galnexus.vndc"
+        case .onscripter: return "galnexus.core.onscripter"
+        case .ponscripter: return "galnexus.core.ponscripter"
+        case .vnds: return "galnexus.core.vnds"
         case .kirikiri2, .kirikiriZ: return "galnexus.krkrsdl2"
         case .renpy: return "galnexus.renpy"
         case .realLive: return "galnexus.rlvm"

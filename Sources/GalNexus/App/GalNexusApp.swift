@@ -31,6 +31,7 @@ public struct GalNexusApp: App {
                 .environmentObject(container.coreBridge)
                 .environmentObject(container.archiveService)
                 .environmentObject(container.wifiServer)
+                .environmentObject(container.artworkService)
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {

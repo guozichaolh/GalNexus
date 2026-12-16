@@ -62,7 +62,37 @@
       "license": "Zlib",
       "phase": 2,
       "build_system": "cmake",
-      "role": "Unified iOS Metal/CoreAudio/Input abstraction for Camp B-E cores"
+      "role": "Unified SDL2 runtime with GalNexus virtual framebuffer & pull-audio host for Camp B-E cores"
+    },
+    {
+      "name": "SDL2_image",
+      "repo": "https://github.com/libsdl-org/SDL_image.git",
+      "ref": "release-2.8.12",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "PNG/JPG/WEBP/BMP/TGA image loading via libpng/libjpeg-turbo/libwebp for SDL2 cores"
+    },
+    {
+      "name": "SDL2_ttf",
+      "repo": "https://github.com/libsdl-org/SDL_ttf.git",
+      "ref": "release-2.24.0",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "CJK glyph rasterization via FreeType for ONScripter/VNDS"
+    },
+    {
+      "name": "SDL2_mixer",
+      "repo": "https://github.com/libsdl-org/SDL_mixer.git",
+      "ref": "release-2.8.2",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Ogg Vorbis, Opus, WAV, MP3 (dr_mp3/minimp3) & MIDI mixer for SDL2 cores"
     },
     {
       "name": "ANGLE",
@@ -72,15 +102,15 @@
       "fallback_repo": "https://github.com/kakashidinho/metalangle.git",
       "fallback_ref": "ec925142edeb",
       "license": "BSD-3-Clause",
-      "phase": 2,
+      "phase": 3,
       "build_system": "gn_ninja",
-      "role": "OpenGL ES 2.0/3.0 to Metal translation layer"
+      "role": "OpenGL ES 2.0/3.0 to Metal translation layer for KiriKiri2/Z & mkxp-z"
     },
     {
       "name": "FFmpeg",
       "repo": "https://github.com/FFmpeg/FFmpeg.git",
-      "ref": "f1a02c16cb0f",
-      "ref_type": "commit",
+      "ref": "n7.1.6",
+      "ref_type": "tag",
       "branch": "release/7.1",
       "license": "LGPL-2.1-or-later",
       "phase": 2,
@@ -90,18 +120,18 @@
     },
     {
       "name": "WAMR",
-      "repo": "https://github.com/wasm-micro-runtime/wasm-micro-runtime.git",
+      "repo": "https://github.com/bytecodealliance/wasm-micro-runtime.git",
       "ref": "WAMR-2.4.6",
       "ref_type": "tag",
       "license": "Apache-2.0 WITH LLVM-exception",
       "phase": 2,
       "build_system": "cmake",
-      "role": "Sandboxed WASM decryption/decoding plugin host (Interpreter + Fast-JIT)"
+      "role": "Sandboxed WASM decryption/decoding plugin host (Interpreter + AOT)"
     },
     {
       "name": "LuaJIT",
       "repo": "https://github.com/LuaJIT/LuaJIT.git",
-      "ref": "b82d612fe6d4",
+      "ref": "b82d612fe6d4d9901e63cb9fb9d7ddd201b03180",
       "ref_type": "commit",
       "branch": "v2.1",
       "license": "MIT",
@@ -270,7 +300,7 @@
       "phase": 2,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/YuriSizuku/OnscripterYuri.git",
-      "ref": "c8d053c1af1e",
+      "ref": "c8d053c1af1e80900974ee184d645b1bdf03bc74",
       "license": "GPL-2.0-only",
       "companion_repos": [
         {
@@ -306,8 +336,8 @@
       "phase": 2,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/chaoskagami/vndc.git",
-      "ref": "stable-2",
-      "commit": "5684d3f74986",
+      "ref": "master",
+      "commit": "5684d3f749861bbb8f8a3744127880976b08cf09",
       "license": "MIT"
     },
     {

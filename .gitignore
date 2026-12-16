@@ -28,8 +28,11 @@ Makefile
 .build/
 .swiftpm/
 
-# macOS / Windows / IDE
+# macOS / Windows / IDE / Python
 .DS_Store
 Thumbs.db
 *.swp
 *~
+__pycache__/
+*.pyc
+*.pyo

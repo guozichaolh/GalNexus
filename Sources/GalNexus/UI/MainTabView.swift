@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public struct MainTabView: View {
     @ObservedObject public var container: AppContainer
@@ -6,6 +7,11 @@ public struct MainTabView: View {
 
     public init(container: AppContainer) {
         self.container = container
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundColor = UIColor(red: 0.07, green: 0.05, blue: 0.14, alpha: 0.92)
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
     }
 
     public var body: some View {
@@ -24,15 +30,17 @@ public struct MainTabView: View {
 
             JITControlCenterView()
                 .tabItem {
-                    Label("JIT 与性能", systemImage: "bolt.shield.fill")
+                    Label("性能与美化", systemImage: "sparkles.rectangle.stack.fill")
                 }
                 .tag(2)
 
             FontManagerView()
                 .tabItem {
-                    Label("字体与编码", systemImage: "textformat.alt")
+                    Label("字体编码", systemImage: "textformat.alt")
                 }
                 .tag(3)
         }
+        .tint(AnimeColors.sakuraPink)
+        .preferredColorScheme(.dark)
     }
 }

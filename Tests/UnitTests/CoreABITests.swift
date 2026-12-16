@@ -153,4 +153,101 @@ final class CoreABITests: XCTestCase {
         gal_core_teardown(&handle)
         XCTAssertNil(handle)
     }
+
+    func testPhase2NativeCoresRegistered() {
+        XCTAssertEqual(gal_core_ons_register(), GAL_OK)
+        XCTAssertEqual(gal_core_vnds_register(), GAL_OK)
+
+        let onsDesc = gal_core_find_descriptor("galnexus.core.onscripter")
+        XCTAssertNotNil(onsDesc)
+        XCTAssertEqual(onsDesc?.pointee.engine_id, GAL_ENGINE_ONSCRIPTER)
+        XCTAssertEqual(onsDesc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_LUAJIT)
+
+        let ponsDesc = gal_core_find_descriptor("galnexus.core.ponscripter")
+        XCTAssertNotNil(ponsDesc)
+        XCTAssertEqual(ponsDesc?.pointee.engine_id, GAL_ENGINE_PONSCRIPTER)
+
+        let vndsDesc = gal_core_find_descriptor("galnexus.core.vnds")
+        XCTAssertNotNil(vndsDesc)
+        XCTAssertEqual(vndsDesc?.pointee.engine_id, GAL_ENGINE_VNDS)
+    }
+
+    func testONSAndVNDSInitTeardownZeroLeak() {
+        XCTAssertEqual(gal_core_ons_register(), GAL_OK)
+        XCTAssertEqual(gal_core_vnds_register(), GAL_OK)
+
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+
+        for coreID in ["galnexus.core.onscripter", "galnexus.core.vnds", "galnexus.core.onscripter"] {
+            var handle: OpaquePointer?
+            XCTAssertEqual(coreID.withCString { gal_core_init($0, &cfg, &handle) }, GAL_OK)
+            XCTAssertNotNil(handle)
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+        }
+    }
+
+    func testWAMRRuntimeExecutesRealWASMModule() {
+        XCTAssertEqual(gal_wasm_init(false, 32), GAL_OK)
+        defer { gal_wasm_shutdown() }
+
+        // Valid WebAssembly MVP module exporting `add(i32, i32) -> i32`
+        let wasmBytes: [UInt8] = [
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x07, 0x01, 0x60, 0x02, 0x7F, 0x7F, 0x01, 0x7F,
+            0x03, 0x02, 0x01, 0x00,
+            0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
+            0x0A, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6A, 0x0B
+        ]
+
+        var mod: OpaquePointer?
+        var errBuf = [CChar](repeating: 0, count: 256)
+        let loadRC = wasmBytes.withUnsafeBytes { rawBuf in
+            errBuf.withUnsafeMutableBufferPointer { errPtr in
+                gal_wasm_load_module(
+                    rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    wasmBytes.count,
+                    &mod,
+                    errPtr.baseAddress,
+                    errPtr.count
+                )
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK, "WAMR load error: \(String(cString: errBuf))")
+        XCTAssertNotNil(mod)
+
+        var sum: Int32 = 0
+        XCTAssertEqual("add".withCString { gal_wasm_call_i32_2(mod, $0, 19, 23, &sum) }, GAL_OK)
+        XCTAssertEqual(sum, 42)
+
+        gal_wasm_unload_module(&mod)
+        XCTAssertNil(mod)
+    }
+
+    func testFFmpegMediaDecoderRejectsMissingFileSafely() {
+        var dec: OpaquePointer?
+        let rc = "/nonexistent/galnexus_missing_movie.mp4".withCString { gal_media_open($0, &dec) }
+        XCTAssertNotEqual(rc, GAL_OK)
+        XCTAssertNil(dec)
+    }
+
+    func testAnimeArtworkProviderParsing() async {
+        let nekosPayload = Data("{\"results\":[{\"artist_name\":\"TestArtist\",\"source_url\":\"https://pixiv.net/artworks/1\",\"url\":\"https://nekos.best/api/v2/waifu/sample.png\"}]}".utf8)
+        let nekosItem = AnimeArtworkService.parseArtworkPayload(nekosPayload, provider: .nekosBestWaifu)
+        XCTAssertEqual(nekosItem?.artistName, "TestArtist")
+        XCTAssertEqual(nekosItem?.imageURL.absoluteString, "https://nekos.best/api/v2/waifu/sample.png")
+
+        let loliPayload = Data("{\"url\":\"https://eo-img.mint.ac.cn/i/pc/img123.webp\"}".utf8)
+        let loliItem = AnimeArtworkService.parseArtworkPayload(loliPayload, provider: .loliapi)
+        XCTAssertEqual(loliItem?.imageURL.absoluteString, "https://eo-img.mint.ac.cn/i/pc/img123.webp")
+
+        let alcyPayload = Data("https://t.alcy.cc/pic/pc/sample.webp\n".utf8)
+        let alcyItem = AnimeArtworkService.parseArtworkPayload(alcyPayload, provider: .alcy)
+        XCTAssertEqual(alcyItem?.imageURL.absoluteString, "https://t.alcy.cc/pic/pc/sample.webp")
+    }
 }
