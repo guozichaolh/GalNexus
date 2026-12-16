@@ -42,10 +42,10 @@ private func testCoreTeardown(_ ctx: UnsafeMutableRawPointer?) {
     state.deallocate()
 }
 
-private let testCoreID = "galnexus.unit_test.core".withCString { strdup($0)! }
-private let testCoreName = "UnitTestCore".withCString { strdup($0)! }
-private let testCoreVer = "1.0.0".withCString { strdup($0)! }
-private let testCoreLic = "MIT".withCString { strdup($0)! }
+private let testCoreID = UnsafePointer(strdup("galnexus.unit_test.core")!)
+private let testCoreName = UnsafePointer(strdup("UnitTestCore")!)
+private let testCoreVer = UnsafePointer(strdup("1.0.0")!)
+private let testCoreLic = UnsafePointer(strdup("MIT")!)
 
 final class CoreABITests: XCTestCase {
     func testSafeJITProbeAndMemorySnapshot() {
@@ -69,7 +69,7 @@ final class CoreABITests: XCTestCase {
         XCTAssertEqual(mem.low_memory_evict_threshold_mb, 250)
     }
 
-    func testCleanMappedFileAndExclusiveArena() throws {
+    func testCleanMappedFileAndExclusiveArena() async throws {
         let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("gal-mmap-\(UUID().uuidString).bin")
         let payload = Data("GALNEXUS_MMAP_TEST_PAYLOAD_0123456789".utf8)
         try payload.write(to: tempFile)
@@ -121,7 +121,7 @@ final class CoreABITests: XCTestCase {
             supports_savestates: true,
             supports_text_hook: false
         )
-        vtable.init = testCoreInit
+        vtable.`init` = testCoreInit
         vtable.load_game = testCoreLoadGame
         vtable.frame_step = testCoreFrameStep
         vtable.teardown = testCoreTeardown

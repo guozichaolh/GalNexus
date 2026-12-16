@@ -46,28 +46,38 @@ public final class LocalGameHTTPServer {
                 params.allowLocalEndpointReuse = true
                 params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
 
+                final class ResumeOnceFlag: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var claimed = false
+
+                    func tryClaim() -> Bool {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        if claimed { return false }
+                        claimed = true
+                        return true
+                    }
+                }
+
                 let newListener = try NWListener(using: params)
                 self.listener = newListener
-                var didResume = false
+                let resumeFlag = ResumeOnceFlag()
 
                 newListener.stateUpdateHandler = { [weak self] state in
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        if !didResume {
-                            didResume = true
+                        if resumeFlag.tryClaim() {
                             let boundPort = newListener.port?.rawValue ?? 0
                             self.port = boundPort
                             continuation.resume(returning: URL(string: "http://127.0.0.1:\(boundPort)/")!)
                         }
                     case .failed(let err):
-                        if !didResume {
-                            didResume = true
+                        if resumeFlag.tryClaim() {
                             continuation.resume(throwing: err)
                         }
                     case .cancelled:
-                        if !didResume {
-                            didResume = true
+                        if resumeFlag.tryClaim() {
                             continuation.resume(throwing: CancellationError())
                         }
                     default:

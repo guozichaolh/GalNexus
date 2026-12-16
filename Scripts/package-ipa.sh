@@ -30,6 +30,8 @@ if ! lipo -info "${BIN_PATH}" | grep -q "arm64"; then
 fi
 
 mkdir -p "$(dirname "${OUT_IPA}")"
+OUT_IPA="$(cd "$(dirname "${OUT_IPA}")" && pwd)/$(basename "${OUT_IPA}")"
+rm -f "${OUT_IPA}"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 

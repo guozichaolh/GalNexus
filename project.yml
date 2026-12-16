@@ -57,6 +57,7 @@ targets:
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements
+          DEAD_CODE_STRIPPING: NO
         Release:
           CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements
         Release-HighMemory:

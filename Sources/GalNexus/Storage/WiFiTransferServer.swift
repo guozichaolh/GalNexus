@@ -107,8 +107,9 @@ public final class WiFiTransferServer: ObservableObject {
             }
 
             let inbox = inboxDirectory
+            let transferQueue = queue
             newListener.newConnectionHandler = { [weak self] conn in
-                Self.handleConnection(conn, inboxDirectory: inbox, queue: self?.queue ?? DispatchQueue.global()) { [weak self] in
+                Self.handleConnection(conn, inboxDirectory: inbox, queue: transferQueue) { [weak self] in
                     Task { @MainActor in
                         self?.refreshInboxListing()
                     }
@@ -124,27 +125,31 @@ public final class WiFiTransferServer: ObservableObject {
         }
     }
 
-    private static func handleConnection(
+    nonisolated private static func handleConnection(
         _ connection: NWConnection,
         inboxDirectory: URL,
         queue: DispatchQueue,
         onFilesChanged: @escaping @Sendable () -> Void
     ) {
+        final class BufferBox: @unchecked Sendable {
+            var data = Data()
+        }
+
         connection.start(queue: queue)
-        var buffer = Data()
+        let buffer = BufferBox()
 
         func receiveLoop() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
                 if let data, !data.isEmpty {
-                    buffer.append(data)
-                    if let parsed = tryParseHTTPRequest(buffer: buffer) {
+                    buffer.data.append(data)
+                    if let parsed = tryParseHTTPRequest(buffer: buffer.data) {
                         let response = processRequest(parsed, inboxDirectory: inboxDirectory, onFilesChanged: onFilesChanged)
                         sendAndClose(connection, response: response)
                         return
                     }
                 }
                 if isComplete || error != nil {
-                    if let parsed = tryParseHTTPRequest(buffer: buffer, forceComplete: true) {
+                    if let parsed = tryParseHTTPRequest(buffer: buffer.data, forceComplete: true) {
                         let response = processRequest(parsed, inboxDirectory: inboxDirectory, onFilesChanged: onFilesChanged)
                         sendAndClose(connection, response: response)
                     } else {
@@ -165,7 +170,7 @@ public final class WiFiTransferServer: ObservableObject {
         let body: Data
     }
 
-    private static func tryParseHTTPRequest(buffer: Data, forceComplete: Bool = false) -> ParsedRequest? {
+    nonisolated private static func tryParseHTTPRequest(buffer: Data, forceComplete: Bool = false) -> ParsedRequest? {
         let sep = Data("\r\n\r\n".utf8)
         guard let headerEnd = buffer.range(of: sep) else { return nil }
         let headerData = buffer.subdata(in: 0..<headerEnd.lowerBound)
@@ -194,7 +199,7 @@ public final class WiFiTransferServer: ObservableObject {
         return ParsedRequest(method: String(parts[0]).uppercased(), target: String(parts[1]), headers: headers, body: body)
     }
 
-    private static func processRequest(
+    nonisolated private static func processRequest(
         _ req: ParsedRequest,
         inboxDirectory: URL,
         onFilesChanged: () -> Void
@@ -304,11 +309,11 @@ public final class WiFiTransferServer: ObservableObject {
         }
     }
 
-    private static func extractMultipartFile(body: Data, boundary: String) -> (filename: String, data: Data)? {
+    nonisolated private static func extractMultipartFile(body: Data, boundary: String) -> (filename: String, data: Data)? {
         let marker = Data("--\(boundary)".utf8)
         let headerSep = Data("\r\n\r\n".utf8)
         guard let first = body.range(of: marker),
-              let hdrEnd = body.range(of: headerSep, range: first.upperBound..<body.count) else {
+              let hdrEnd = body.range(of: headerSep, in: first.upperBound..<body.count) else {
             return nil
         }
         let hdrData = body.subdata(in: first.upperBound..<hdrEnd.lowerBound)
@@ -322,11 +327,11 @@ public final class WiFiTransferServer: ObservableObject {
         }
         let dataStart = hdrEnd.upperBound
         let endMarker = Data("\r\n--\(boundary)".utf8)
-        let dataEnd = body.range(of: endMarker, range: dataStart..<body.count)?.lowerBound ?? body.count
+        let dataEnd = body.range(of: endMarker, in: dataStart..<body.count)?.lowerBound ?? body.count
         return (filename, body.subdata(in: dataStart..<dataEnd))
     }
 
-    private static func buildPropfindXML(targetURL: URL, requestPath: String) -> String {
+    nonisolated private static func buildPropfindXML(targetURL: URL, requestPath: String) -> String {
         let fm = FileManager.default
         let normalizedReq = requestPath.hasSuffix("/") ? requestPath : "\(requestPath)/"
         var responses = ""
@@ -363,7 +368,7 @@ public final class WiFiTransferServer: ObservableObject {
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">\(responses)</D:multistatus>"
     }
 
-    private static func uploadWebPageHTML(inboxDirectory: URL) -> String {
+    nonisolated private static func uploadWebPageHTML(inboxDirectory: URL) -> String {
         let items = (try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
         let rows = items.map { url -> String in
             let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -415,18 +420,18 @@ public final class WiFiTransferServer: ObservableObject {
         """
     }
 
-    private static func sanitizeRelativePath(_ raw: String) -> String {
+    nonisolated private static func sanitizeRelativePath(_ raw: String) -> String {
         let decoded = raw.removingPercentEncoding ?? raw
         let parts = decoded.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." && $0 != ".." }
         return parts.joined(separator: "/")
     }
 
-    private static func sanitizeFileName(_ raw: String) -> String {
+    nonisolated private static func sanitizeFileName(_ raw: String) -> String {
         let base = URL(fileURLWithPath: raw.replacingOccurrences(of: "\\", with: "/")).lastPathComponent
         return base.replacingOccurrences(of: "..", with: "_")
     }
 
-    private static func httpResponse(
+    nonisolated private static func httpResponse(
         status: String,
         contentType: String,
         extraHeaders: [String: String] = [:],
@@ -443,13 +448,13 @@ public final class WiFiTransferServer: ObservableObject {
         return out
     }
 
-    private static func sendAndClose(_ conn: NWConnection, response: Data) {
+    nonisolated private static func sendAndClose(_ conn: NWConnection, response: Data) {
         conn.send(content: response, completion: .contentProcessed { _ in
             conn.cancel()
         })
     }
 
-    public static func currentWiFiIPv4() -> String? {
+    nonisolated public static func currentWiFiIPv4() -> String? {
         var addrs: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&addrs) == 0, let firstAddr = addrs else { return nil }
         defer { freeifaddrs(addrs) }

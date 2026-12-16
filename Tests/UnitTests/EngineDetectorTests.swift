@@ -111,7 +111,7 @@ final class EngineDetectorTests: XCTestCase {
 
         // RPG Maker XP RGSSAD
         let rmxp = try makeSubdir("RMXPGame")
-        try writeFile(rmxp, rel: "Game.rgssad", data: Data("RGSSAD\0\x01".utf8))
+        try writeFile(rmxp, rel: "Game.rgssad", data: Data([0x52, 0x47, 0x53, 0x53, 0x41, 0x44, 0x00, 0x01]))
         XCTAssertEqual(EngineDetector.detect(at: rmxp).engine, .rpgMakerXPVXVXA)
 
         // Artemis pf8
