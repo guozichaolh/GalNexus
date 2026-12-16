@@ -546,9 +546,11 @@ build_thirdparty_for_slice() {
   done
 
   # ---- Stage 4: LuaJIT, WAMR, FFmpeg ----
-  echo "==> Building LuaJIT (iOS arm64 static, JIT + ASM interpreter)"
-  make -C "${WORK_DIR}/src/LuaJIT/src" clean >/dev/null 2>&1 || true
-  make -C "${WORK_DIR}/src/LuaJIT/src" -j "${NCPU}" \
+  echo "==> Building LuaJIT (iOS arm64 static, JIT + ASM interpreter) for ${slice_name}"
+  local luajit_work="${bdir}/LuaJIT"
+  rm -rf "${luajit_work}"
+  cp -R "${WORK_DIR}/src/LuaJIT" "${luajit_work}"
+  make -C "${luajit_work}/src" -j "${NCPU}" \
     libluajit.a luajit.h \
     HOST_CC="xcrun --sdk macosx clang -arch ${HOST_ARCH}" \
     TARGET_SYS=iOS \
@@ -560,15 +562,15 @@ build_thirdparty_for_slice() {
     XCFLAGS="-DLUAJIT_ENABLE_JIT=1" \
     TARGET_FLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
     BUILDMODE=static
-  cp "${WORK_DIR}/src/LuaJIT/src/libluajit.a" "${sysroot}/lib/libluajit.a"
+  cp "${luajit_work}/src/libluajit.a" "${sysroot}/lib/libluajit.a"
   mkdir -p "${sysroot}/include/luajit-2.1"
-  cp "${WORK_DIR}/src/LuaJIT/src/"{lua.h,lualib.h,lauxlib.h,luaconf.h,lua.hpp,luajit.h} "${sysroot}/include/luajit-2.1/"
-  cp "${WORK_DIR}/src/LuaJIT/src/"{lua.h,lualib.h,lauxlib.h,luaconf.h,lua.hpp,luajit.h} "${sysroot}/include/"
+  cp "${luajit_work}/src/"{lua.h,lualib.h,lauxlib.h,luaconf.h,lua.hpp,luajit.h} "${sysroot}/include/luajit-2.1/"
+  cp "${luajit_work}/src/"{lua.h,lualib.h,lauxlib.h,luaconf.h,lua.hpp,luajit.h} "${sysroot}/include/"
 
   echo "==> Building WAMR 2.4.6 (AArch64 Interp + AOT)"
   cmake -S "${WORK_DIR}/src/WAMR" -B "${bdir}/WAMR" \
     "${common_cmake[@]}" \
-    -DCMAKE_C_FLAGS="-DWASM_DISABLE_HW_BOUND_CHECK=1 -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1" \
+    -DCMAKE_C_FLAGS="-UWASM_DISABLE_HW_BOUND_CHECK -DWASM_DISABLE_HW_BOUND_CHECK=1 -UWASM_DISABLE_STACK_HW_BOUND_CHECK -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1" \
     -DBUILD_SHARED_LIBS=OFF \
     -DWAMR_BUILD_PLATFORM=darwin \
     -DWAMR_BUILD_TARGET=AARCH64 \
@@ -645,6 +647,21 @@ build_thirdparty_for_slice() {
       shared_inputs+=("${sysroot}/lib/${lib_name}")
     fi
   done
+
+  echo "==> Verifying Mach-O target platforms before merging (${slice_name})"
+  python3 - "${sdk}" "${shared_inputs[@]}" <<'PY'
+import re, subprocess, sys
+sdk = sys.argv[1]
+allowed = {"2", "IOS"} if sdk == "iphoneos" else {"7", "IOSSIMULATOR"}
+for lib in sys.argv[2:]:
+    out = subprocess.check_output(["xcrun", "otool", "-l", lib], text=True, errors="replace")
+    found = set(re.findall(r"^\s*platform\s+(\S+)", out, flags=re.M))
+    bad = found - allowed
+    if bad:
+        print(f"ERROR: Archive {lib} has wrong Mach-O platform(s) {sorted(bad)} for sdk={sdk} (expected {sorted(allowed)})", file=sys.stderr)
+        sys.exit(1)
+print(f"Platform audit PASSED for {len(sys.argv)-2} archives ({sdk}).")
+PY
 
   merge_static_archives "${sysroot}/lib/libGalSharedDeps.a" "${bdir}/merge_objs" "${shared_inputs[@]}"
 
