@@ -1,0 +1,12 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.swift text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.plist text eol=lf
+*.entitlements text eol=lf
+*.png binary

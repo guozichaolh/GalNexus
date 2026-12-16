@@ -1,0 +1,568 @@
+{
+  "schema_version": 1,
+  "project": "GalNexus",
+  "ios_deployment_target": "16.0",
+  "shared_dependencies": [
+    {
+      "name": "zlib",
+      "repo": "https://github.com/madler/zlib.git",
+      "ref": "v1.3.2",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 1,
+      "build_system": "cmake",
+      "role": "Core deflate/inflate compression for libarchive, PNG, XP3, RPA"
+    },
+    {
+      "name": "zstd",
+      "repo": "https://github.com/meta/zstd.git",
+      "ref": "v1.6.0",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause OR GPL-2.0-only",
+      "phase": 1,
+      "build_system": "cmake",
+      "cmake_subdir": "build/cmake",
+      "role": "Fast archive compression backend for libarchive"
+    },
+    {
+      "name": "xz",
+      "repo": "https://github.com/tukaani-project/xz.git",
+      "ref": "v5.8.5",
+      "ref_type": "tag",
+      "license": "0BSD",
+      "phase": 1,
+      "build_system": "cmake",
+      "role": "LZMA/XZ/7z decompression for libarchive"
+    },
+    {
+      "name": "libarchive",
+      "repo": "https://github.com/libarchive/libarchive.git",
+      "ref": "v3.8.11",
+      "ref_type": "tag",
+      "license": "BSD-2-Clause",
+      "phase": 1,
+      "build_system": "cmake",
+      "role": "Zero-copy streaming extraction of ZIP, RAR/RAR5, 7z, and TAR archives"
+    },
+    {
+      "name": "uchardet",
+      "repo": "https://github.com/BYVoid/uchardet.git",
+      "ref": "4e685757780c363e8076b4c3d3f7a4489fc62779",
+      "ref_type": "commit",
+      "license": "MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later",
+      "phase": 1,
+      "build_system": "cmake",
+      "role": "Statistical charset detection for Shift-JIS/CP932, GB18030, Big5, EUC-JP, UTF-8"
+    },
+    {
+      "name": "SDL2",
+      "repo": "https://github.com/libsdl-org/SDL.git",
+      "ref": "release-2.32.10",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Unified iOS Metal/CoreAudio/Input abstraction for Camp B-E cores"
+    },
+    {
+      "name": "ANGLE",
+      "repo": "https://github.com/google/angle.git",
+      "ref": "17d7819745fb",
+      "ref_type": "commit",
+      "fallback_repo": "https://github.com/kakashidinho/metalangle.git",
+      "fallback_ref": "ec925142edeb",
+      "license": "BSD-3-Clause",
+      "phase": 2,
+      "build_system": "gn_ninja",
+      "role": "OpenGL ES 2.0/3.0 to Metal translation layer"
+    },
+    {
+      "name": "FFmpeg",
+      "repo": "https://github.com/FFmpeg/FFmpeg.git",
+      "ref": "f1a02c16cb0f",
+      "ref_type": "commit",
+      "branch": "release/7.1",
+      "license": "LGPL-2.1-or-later",
+      "phase": 2,
+      "build_system": "configure_make",
+      "configure_flags_note": "Strictly --disable-gpl --disable-nonfree for LGPL compliance",
+      "role": "MPEG-1/2, WMV/VC-1, VP8/VP9, Theora, H.264/HEVC, Vorbis, Opus, ADPCM, WMA decoding"
+    },
+    {
+      "name": "WAMR",
+      "repo": "https://github.com/wasm-micro-runtime/wasm-micro-runtime.git",
+      "ref": "WAMR-2.4.6",
+      "ref_type": "tag",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Sandboxed WASM decryption/decoding plugin host (Interpreter + Fast-JIT)"
+    },
+    {
+      "name": "LuaJIT",
+      "repo": "https://github.com/LuaJIT/LuaJIT.git",
+      "ref": "b82d612fe6d4",
+      "ref_type": "commit",
+      "branch": "v2.1",
+      "license": "MIT",
+      "phase": 2,
+      "build_system": "make",
+      "role": "ARM64 Lua runtime for NSLua & Artemis (ASM interpreter fallback + optional JIT)"
+    },
+    {
+      "name": "FreeType",
+      "repo": "https://github.com/freetype/freetype.git",
+      "ref": "VER-2-14-3",
+      "ref_type": "tag",
+      "license": "FTL OR GPL-2.0-or-later",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Vector CJK glyph rasterization"
+    },
+    {
+      "name": "libpng",
+      "repo": "https://github.com/pnggroup/libpng.git",
+      "ref": "v1.6.59",
+      "ref_type": "tag",
+      "license": "libpng-2.0",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "PNG decoding"
+    },
+    {
+      "name": "libjpeg-turbo",
+      "repo": "https://github.com/libjpeg-turbo/libjpeg-turbo.git",
+      "ref": "3.2.1",
+      "ref_type": "tag",
+      "license": "IJG AND BSD-3-Clause AND Zlib",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "NEON-accelerated JPEG decoding"
+    },
+    {
+      "name": "libwebp",
+      "repo": "https://github.com/webmproject/libwebp.git",
+      "ref": "v1.6.0",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "WebP image decoding"
+    },
+    {
+      "name": "libogg",
+      "repo": "https://github.com/xiph/ogg.git",
+      "ref": "v1.3.6",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Ogg container demuxing"
+    },
+    {
+      "name": "libvorbis",
+      "repo": "https://github.com/xiph/vorbis.git",
+      "ref": "v1.3.7",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Vorbis audio decoding"
+    },
+    {
+      "name": "opus",
+      "repo": "https://github.com/xiph/opus.git",
+      "ref": "v1.6.1",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause",
+      "phase": 2,
+      "build_system": "cmake",
+      "role": "Opus audio decoding"
+    },
+    {
+      "name": "openssl",
+      "repo": "https://github.com/openssl/openssl.git",
+      "ref": "openssl-3.5.10",
+      "ref_type": "tag",
+      "license": "Apache-2.0",
+      "phase": 4,
+      "build_system": "configure_make",
+      "role": "TLS/Crypto runtime for CPython & Ruby"
+    },
+    {
+      "name": "icu",
+      "repo": "https://github.com/unicode-org/icu.git",
+      "ref": "release-79.1",
+      "ref_type": "tag",
+      "license": "Unicode-3.0",
+      "phase": 5,
+      "build_system": "autoconf_make",
+      "role": "Unicode normalization & legacy CJK transcoding for EasyRPG/liblcf & mkxp-z"
+    }
+  ],
+  "engines": [
+    {
+      "id": "tyranoscript",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "https://github.com/ShikemokuMK/tyranoscript.git",
+      "ref": "v514",
+      "commit": "4868f30bca2d",
+      "license": "MIT",
+      "notes": "User-supplied game assets served over localhost HTTP + WKWebView with durable storage & gesture bridge"
+    },
+    {
+      "id": "rpgmaker_mv_mz",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "user-game-bundled (js/rpg_core.js | js/rmmz_core.js)",
+      "ref": "game-bundled",
+      "license": "Commercial/Game-Bundled",
+      "notes": "Supports both root and www/ entry points, AudioContext unlock, IndexedDB/localStorage mirroring, virtual D-pad"
+    },
+    {
+      "id": "webgal",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "https://github.com/OpenWebGAL/WebGAL.git",
+      "ref": "29459a7dee46",
+      "license": "MPL-2.0",
+      "notes": "User-supplied exported WebGAL bundle served locally"
+    },
+    {
+      "id": "monogatari",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "https://github.com/Monogatari/Monogatari.git",
+      "ref": "v2.10.0",
+      "commit": "34fd56cd92e4",
+      "license": "MIT",
+      "notes": "Served via LocalGameHTTPServer with IndexedDB/localStorage mirror"
+    },
+    {
+      "id": "twine",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "https://github.com/klembot/twinejs.git",
+      "ref": "2.12.1",
+      "commit": "4edcbe67efb3",
+      "license": "GPL-3.0",
+      "notes": "Standalone compiled HTML story served locally without GPL linking"
+    },
+    {
+      "id": "lightvn_web_construct",
+      "camp": "A",
+      "phase": 1,
+      "integration": "host_http_wkwebview",
+      "upstream_reference": "game-bundled HTML5 runtime",
+      "ref": "game-bundled",
+      "license": "Game-Bundled",
+      "notes": "Light.vn Web & Construct 2/3 HTML5 exports"
+    },
+    {
+      "id": "onscripter_yuri",
+      "camp": "B",
+      "phase": 2,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/YuriSizuku/OnscripterYuri.git",
+      "ref": "c8d053c1af1e",
+      "license": "GPL-2.0-only",
+      "companion_repos": [
+        {
+          "name": "ONScripter-Jh",
+          "repo": "https://github.com/jh10001/ONScripter-Jh.git",
+          "ref": "v0.8.0",
+          "commit": "6b098c77962f",
+          "license": "GPL-2.0-only"
+        },
+        {
+          "name": "ONScripter-EN",
+          "repo": "https://github.com/Galladite27/ONScripter-EN.git",
+          "ref": "master",
+          "license": "GPL-2.0-only"
+        },
+        {
+          "name": "ONScripter-RU",
+          "repo": "https://github.com/umineko-project/onscripter-ru.git",
+          "ref": "360b733cfb36",
+          "license": "GPL-2.0-or-later"
+        },
+        {
+          "name": "ponscripter-fork",
+          "repo": "https://github.com/07th-mod/ponscripter-fork.git",
+          "ref": "ba457e4261f9",
+          "license": "GPL-2.0-only"
+        }
+      ]
+    },
+    {
+      "id": "vnds",
+      "camp": "B",
+      "phase": 2,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/chaoskagami/vndc.git",
+      "ref": "stable-2",
+      "commit": "5684d3f74986",
+      "license": "MIT"
+    },
+    {
+      "id": "krkrsdl2",
+      "camp": "B",
+      "phase": 3,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/krkrsdl2/krkrsdl2.git",
+      "ref": "16a55558a7ef",
+      "license": "MIT",
+      "companion_repos": [
+        {
+          "name": "AlphaMovieDecoder-ref",
+          "repo": "https://github.com/xmoezzz/AlphaMovieDecoder.git",
+          "ref": "main",
+          "license": "Reference-Only-Review-Before-Merge"
+        }
+      ]
+    },
+    {
+      "id": "renpy",
+      "camp": "B",
+      "phase": 4,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/renpy/renpy.git",
+      "ref": "4475a8469a67",
+      "license": "MIT",
+      "companion_repos": [
+        {
+          "name": "renpy-build",
+          "repo": "https://github.com/renpy/renpy-build.git",
+          "ref": "renpy-8.6.2.26112614",
+          "commit": "2f905d11d9aa",
+          "license": "MIT"
+        },
+        {
+          "name": "cpython",
+          "repo": "https://github.com/python/cpython.git",
+          "ref": "main",
+          "license": "PSF-2.0"
+        }
+      ]
+    },
+    {
+      "id": "reallive",
+      "camp": "C",
+      "phase": 5,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/eglaysher/rlvm.git",
+      "ref": "e38cda7783dc",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "id": "avg32",
+      "camp": "C",
+      "phase": 5,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/xmoezzz/siglus_rs.git",
+      "ref": "main",
+      "license": "MPL-2.0",
+      "companion_repos": [
+        {
+          "name": "xkanon_fork",
+          "repo": "https://github.com/weimingtom/xkanon_fork.git",
+          "ref": "master",
+          "license": "GPL-2.0-or-later"
+        }
+      ]
+    },
+    {
+      "id": "alicesoft_system",
+      "camp": "C",
+      "phase": 5,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/nunuhara/xsystem4.git",
+      "ref": "5977ad9ddef2",
+      "license": "GPL-2.0-or-later",
+      "companion_repos": [
+        {
+          "name": "xsystem35-sdl2",
+          "repo": "https://github.com/nunuhara/xsystem35-sdl2.git",
+          "ref": "1cd949f597c0",
+          "license": "GPL-2.0-or-later"
+        }
+      ]
+    },
+    {
+      "id": "easyrpg",
+      "camp": "D",
+      "phase": 5,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/EasyRPG/Player.git",
+      "ref": "0.8.1.1",
+      "commit": "79bf7b00b9a7",
+      "license": "GPL-3.0-or-later",
+      "companion_repos": [
+        {
+          "name": "liblcf",
+          "repo": "https://github.com/EasyRPG/liblcf.git",
+          "ref": "0.8.1",
+          "commit": "98460e4ff509",
+          "license": "MIT"
+        }
+      ]
+    },
+    {
+      "id": "mkxp_z",
+      "camp": "D",
+      "phase": 5,
+      "integration": "galcoreabi_xcframework",
+      "upstream_reference": "https://github.com/mkxp-z/mkxp-z.git",
+      "ref": "v2.4.2",
+      "commit": "a8f9d9ee3310",
+      "license": "GPL-2.0-or-later",
+      "companion_repos": [
+        {
+          "name": "ruby",
+          "repo": "https://github.com/ruby/ruby.git",
+          "ref": "master",
+          "license": "Ruby OR BSD-2-Clause"
+        }
+      ]
+    },
+    {
+      "id": "artemis",
+      "camp": "E",
+      "phase": 6,
+      "integration": "galcoreabi_xcframework_audit_required",
+      "upstream_reference": "https://github.com/OWCramer/ArtemisKit.git",
+      "ref": "0.1.3",
+      "commit": "2c626b385b84",
+      "license": "MPL-2.0",
+      "audit_candidate": "https://github.com/SIRENA-Core/NextScene.git"
+    },
+    {
+      "id": "catsystem2",
+      "camp": "E",
+      "phase": 6,
+      "integration": "galcoreabi_xcframework_audit_required",
+      "upstream_reference": "https://github.com/Enginehost-project/enginehost-catsystem2-plugin.git",
+      "ref": "2056e4c6c09c",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "id": "bgi_ethornell",
+      "camp": "E",
+      "phase": 6,
+      "integration": "galcoreabi_xcframework_audit_required",
+      "upstream_reference": "https://github.com/xmoezzz/ethornell-rs.git",
+      "ref": "3ec7ebc4857d",
+      "license": "MPL-2.0",
+      "fallback_repo": "https://github.com/Cytlan/openbgi.git",
+      "fallback_ref": "e6e9e24790d7",
+      "fallback_license": "GPL-2.0-or-later"
+    },
+    {
+      "id": "siglus",
+      "camp": "E",
+      "phase": 6,
+      "integration": "galcoreabi_xcframework_audit_required",
+      "upstream_reference": "https://github.com/xmoezzz/siglus_rs.git",
+      "ref": "main",
+      "license": "MPL-2.0"
+    },
+    {
+      "id": "yuris",
+      "camp": "E",
+      "phase": 6,
+      "integration": "galcoreabi_xcframework_audit_required",
+      "upstream_reference": "NO_COMPLETE_NATIVE_OSS_PLAYER_YET",
+      "audit_toolchains": [
+        "https://github.com/ZQF-ReVN/RxYuris.git",
+        "https://github.com/shimamura-sakura/yuri.git"
+      ],
+      "license": "TBD-After-Phase6-Audit"
+    },
+    {
+      "id": "gal_win32_core",
+      "camp": "Tier2-Win32",
+      "phase": 7,
+      "status": "planned_not_fetched_until_phase_1_to_6_green",
+      "integration": "systemless_jit_win32_hle_xcframework",
+      "upstream_reference": "https://github.com/ptitSeb/box64.git",
+      "ref": "v0.4.4",
+      "commit": "f9d704df57af",
+      "license": "MIT",
+      "companion_repos": [
+        {
+          "name": "box86",
+          "repo": "https://github.com/ptitSeb/box86.git",
+          "ref": "v0.3.8",
+          "commit": "bb716a2a6576",
+          "license": "MIT"
+        },
+        {
+          "name": "blink",
+          "repo": "https://github.com/jart/blink.git",
+          "ref": "1.1.0",
+          "commit": "6a207578f0bf",
+          "license": "ISC"
+        },
+        {
+          "name": "FEX-reference",
+          "repo": "https://github.com/FEX-Emu/FEX.git",
+          "ref": "FEX-2612.1",
+          "commit": "5c82a4d3ccfd",
+          "license": "MIT"
+        },
+        {
+          "name": "wine-hle-spec",
+          "repo": "https://github.com/wine-mirror/wine.git",
+          "ref": "ebef8a7e271b",
+          "license": "LGPL-2.1-or-later"
+        },
+        {
+          "name": "qemu-tcg-isolated-fallback",
+          "repo": "https://github.com/qemu/qemu.git",
+          "ref": "master",
+          "license": "GPL-2.0-only"
+        }
+      ],
+      "notes": "ECR-01 Tier 2 systemless x86/x86_64->ARM64 JIT + Win32 HLE (also executes closed-source KiriKiri DLLs); strictly deferred until Phases 1-6 are green"
+    },
+    {
+      "id": "gal_droid_core",
+      "camp": "Tier3-Android",
+      "phase": 8,
+      "status": "planned_not_fetched_until_phase_1_to_6_green",
+      "integration": "systemless_userspace_android_aot_jit_xcframework",
+      "upstream_reference": "https://github.com/twoyi/twoyi.git",
+      "ref": "0.5.4",
+      "commit": "dd052a07a812",
+      "license": "MPL-2.0",
+      "companion_repos": [
+        {
+          "name": "MoltenVK",
+          "repo": "https://github.com/KhronosGroup/MoltenVK.git",
+          "ref": "v1.4.2",
+          "commit": "5189f8de86ec",
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "dynarmic-arm32",
+          "repo": "https://github.com/azahar-emu/dynarmic.git",
+          "ref": "a46601580d55",
+          "license": "0BSD"
+        },
+        {
+          "name": "android_translation_layer-ref",
+          "repo": "https://github.com/killerdevildog/android_translation_layer.git",
+          "ref": "main",
+          "license": "GPL-3.0-or-later"
+        }
+      ],
+      "notes": "ECR-01 Tier 3 systemless user-space Android runtime (Twoyi AOT + ART/DEX JIT + Husk arm64-v8a XNU syscall pass-through + dynarmic ARM32 JIT); strictly deferred until Phases 1-6 are green"
+    }
+  ]
+}

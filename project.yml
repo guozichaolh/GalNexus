@@ -1,0 +1,93 @@
+name: GalNexus
+options:
+  bundleIdPrefix: io.galnexus
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  xcodeVersion: "16.0"
+
+configs:
+  Debug: debug
+  Release: release
+  Release-HighMemory: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    ENABLE_BITCODE: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+
+targets:
+  GalNexus:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/GalNexus
+      - path: Resources/Assets.xcassets
+      - path: Resources/WebBridge/galnexus_web_bridge.js
+        buildPhase: resources
+    info:
+      path: Sources/GalNexus/Info.plist
+    dependencies:
+      - framework: prebuilt/xcframeworks/GalCoreABI.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
+        embed: false
+      - sdk: libc++.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.app
+        PRODUCT_NAME: GalNexus
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements
+        Release-HighMemory:
+          CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-PaidSign.entitlements
+
+  GalNexusUnitTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Tests/UnitTests
+    dependencies:
+      - target: GalNexus
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+
+schemes:
+  GalNexus:
+    build:
+      targets:
+        GalNexus: all
+        GalNexusUnitTests: [test]
+    test:
+      config: Debug
+      targets:
+        - GalNexusUnitTests
+    archive:
+      config: Release

@@ -1,0 +1,314 @@
+import UIKit
+import WebKit
+
+private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    @Published public private(set) var isLoading: Bool = true
+    @Published public private(set) var loadError: String?
+    @Published public private(set) var toastMessage: String?
+
+    public let game: GameEntry
+    private let saveStore: WebSavePersistenceStore
+    private let coreBridge: GalCoreBridge
+    private let encodingService: EncodingService
+    private let library: GameLibraryStore
+
+    private var server: LocalGameHTTPServer?
+    private var resolvedLocation: ResolvedGameLocation?
+    private weak var webView: WKWebView?
+    private var gestureController: WebTouchGestureController?
+    private var memoryHandlerToken: UUID?
+    private var memoryManager: MemoryBudgetManager?
+    private var onTouchActionHandler: ((TouchDispatcherEvent) -> Void)?
+
+    @MainActor
+    public init(
+        game: GameEntry,
+        library: GameLibraryStore,
+        coreBridge: GalCoreBridge,
+        encodingService: EncodingService,
+        memoryManager: MemoryBudgetManager,
+        onTouchAction: @escaping (TouchDispatcherEvent) -> Void
+    ) {
+        self.game = game
+        self.library = library
+        self.coreBridge = coreBridge
+        self.encodingService = encodingService
+        self.memoryManager = memoryManager
+        self.onTouchActionHandler = onTouchAction
+        let saveDir = library.saveDirectory(for: game.id)
+        self.saveStore = WebSavePersistenceStore(saveDirectory: saveDir)
+        super.init()
+
+        self.memoryHandlerToken = memoryManager.registerEvictionHandler { [weak self] _ in
+            Task { @MainActor in
+                self?.trimWebMemoryCache()
+            }
+        }
+    }
+
+    deinit {
+        if let token = memoryHandlerToken {
+            memoryManager?.removeEvictionHandler(token)
+            memoryHandlerToken = nil
+        }
+        server?.stop()
+        resolvedLocation?.stopAccessIfNeeded()
+    }
+
+    @MainActor
+    public func makeConfiguredWebView(gestureConfig: GestureConfig, textHookEnabled: Bool) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .nonPersistent()
+
+        let ucc = WKUserContentController()
+        ucc.add(WeakScriptMessageProxy(delegate: self), name: "galnexus")
+
+        let scripts = WebBridgeScriptFactory.makeBootScripts(
+            saveStore: saveStore,
+            windowsFontMappings: encodingService.windowsFontMappings,
+            customGameFontFileName: game.customFontFileName,
+            textHookEnabled: textHookEnabled
+        )
+        for script in scripts {
+            ucc.addUserScript(script)
+        }
+        config.userContentController = ucc
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.navigationDelegate = self
+        wv.uiDelegate = self
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        wv.scrollView.backgroundColor = .black
+        wv.scrollView.bounces = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 16.4, *) {
+            wv.isInspectable = true
+        }
+
+        self.webView = wv
+        let gestureCtrl = WebTouchGestureController(targetView: wv, config: gestureConfig) { [weak self] ev in
+            self?.onTouchActionHandler?(ev)
+        }
+        self.gestureController = gestureCtrl
+        return wv
+    }
+
+    @MainActor
+    public func startGameServerAndLoad() {
+        isLoading = true
+        loadError = nil
+
+        Task { @MainActor in
+            do {
+                let loc = try library.resolveLocation(for: game)
+                self.resolvedLocation = loc
+                let http = LocalGameHTTPServer(
+                    rootURL: loc.rootURL,
+                    isSecurityScoped: loc.isSecurityScoped,
+                    fontsDirectory: encodingService.fontsDirectory,
+                    saveStore: saveStore
+                )
+                self.server = http
+                let baseURL = try await http.start()
+
+                let relEntry = (game.webEntryRelativePath?.isEmpty == false) ? game.webEntryRelativePath! : "index.html"
+                let encodedEntry = relEntry
+                    .split(separator: "/")
+                    .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
+                    .joined(separator: "/")
+                let targetURL = baseURL.appendingPathComponent(encodedEntry)
+                self.webView?.load(URLRequest(url: targetURL))
+                library.markPlayed(id: game.id)
+            } catch {
+                self.isLoading = false
+                self.loadError = error.localizedDescription
+            }
+        }
+    }
+
+    public func updateGestureConfig(_ config: GestureConfig) {
+        gestureController?.updateConfig(config)
+    }
+
+    public func dispatchAction(_ action: String, payloadJSON: String? = nil) {
+        let js: String
+        if let payloadJSON {
+            js = "window.__galnexusDispatchAction && window.__galnexusDispatchAction('\(action)', \(payloadJSON));"
+        } else {
+            js = "window.__galnexusDispatchAction && window.__galnexusDispatchAction('\(action)');"
+        }
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    public func sendVirtualKey(isDown: Bool, spec: VirtualKeySpec) {
+        let payload = "{key:'\(spec.key)',code:'\(spec.code)',keyCode:\(spec.keyCode)}"
+        dispatchAction(isDown ? "key_down" : "key_up", payloadJSON: payload)
+    }
+
+    public func setTextHookEnabled(_ enabled: Bool) {
+        webView?.evaluateJavaScript("window.__galnexusSetTextHookEnabled && window.__galnexusSetTextHookEnabled(\(enabled ? "true" : "false"));", completionHandler: nil)
+    }
+
+    public func flushStorage() {
+        dispatchAction("flush_storage")
+        showToast("已同步存档到本地沙盒")
+    }
+
+    public func resumeAudioIfNeeded() {
+        webView?.evaluateJavaScript("window.__galnexusResumeAudio && window.__galnexusResumeAudio();", completionHandler: nil)
+    }
+
+    @MainActor
+    public func captureScreenshot() {
+        guard let webView else { return }
+        let snapConfig = WKSnapshotConfiguration()
+        webView.takeSnapshot(with: snapConfig) { [weak self] image, error in
+            guard let self, let image, error == nil, let data = image.pngData() else {
+                Task { @MainActor in self?.showToast("截图失败") }
+                return
+            }
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            let dir = docs.appendingPathComponent("Screenshots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fileURL = dir.appendingPathComponent("GalNexus-\(Int(Date().timeIntervalSince1970)).png")
+            try? data.write(to: fileURL, options: .atomic)
+            Task { @MainActor in
+                self.showToast("已保存截图至 文件/GalNexus/Screenshots")
+            }
+        }
+    }
+
+    @MainActor
+    public func showToast(_ text: String) {
+        toastMessage = text
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if self.toastMessage == text {
+                self.toastMessage = nil
+            }
+        }
+    }
+
+    public func cleanup() {
+        if let token = memoryHandlerToken {
+            let m = memoryManager
+            memoryHandlerToken = nil
+            Task { @MainActor in
+                m?.removeEvictionHandler(token)
+            }
+        }
+        gestureController?.detach()
+        gestureController = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "galnexus")
+        webView?.stopLoading()
+        server?.stop()
+        server = nil
+        resolvedLocation?.stopAccessIfNeeded()
+        resolvedLocation = nil
+    }
+
+    private func trimWebMemoryCache() {
+        WKWebsiteDataStore.nonPersistent().removeData(
+            ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache],
+            modifiedSince: Date.distantPast
+        ) {}
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in
+            self.isLoading = false
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in
+            self.isLoading = false
+            self.loadError = error.localizedDescription
+        }
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Task { @MainActor in
+            self.showToast("WebKit 内存回收，正在自动恢复画面…")
+            webView.reload()
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "galnexus",
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String else {
+            return
+        }
+
+        switch type {
+        case "ls_set":
+            if let k = body["key"] as? String, let v = body["value"] {
+                saveStore.setLocalStorageItem(key: k, value: String(describing: v))
+            }
+        case "ls_remove":
+            if let k = body["key"] as? String {
+                saveStore.removeLocalStorageItem(key: k)
+            }
+        case "ls_clear":
+            saveStore.clearLocalStorage()
+        case "idb_put":
+            if let db = body["db"] as? String,
+               let st = body["store"] as? String,
+               let k = body["key"] as? String,
+               let v = body["value"] {
+                saveStore.putIndexedDBItem(database: db, store: st, key: k, value: v)
+            }
+        case "idb_delete":
+            if let db = body["db"] as? String,
+               let st = body["store"] as? String,
+               let k = body["key"] as? String {
+                saveStore.deleteIndexedDBItem(database: db, store: st, key: k)
+            }
+        case "idb_clear":
+            if let db = body["db"] as? String,
+               let st = body["store"] as? String {
+                saveStore.clearIndexedDBStore(database: db, store: st)
+            }
+        case "text_hook":
+            let speaker = body["speaker"] as? String ?? ""
+            let text = body["text"] as? String ?? ""
+            Task { @MainActor in
+                coreBridge.publishDialogueHook(speaker: speaker, text: text)
+            }
+        default:
+            break
+        }
+    }
+}

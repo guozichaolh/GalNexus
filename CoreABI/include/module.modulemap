@@ -1,0 +1,4 @@
+module GalCoreABI {
+    umbrella header "gal_core_umbrella.h"
+    export *
+}

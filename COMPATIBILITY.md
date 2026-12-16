@@ -1,0 +1,68 @@
+# GalNexus 引擎兼容性矩阵 (`COMPATIBILITY.md`)
+
+> 本文档随每个开发阶段推进持续更新，严格区分**已集成实测**与**规划中**状态。
+
+## 阵营 A：HTML5 / Web 引擎族（Phase 1 已集成）
+
+| 引擎 | 运行核心 / 架构 | 当前状态 | 存档持久化 | JIT 状态 | 已知功能与限制 |
+| --- | --- | --- | --- | --- | --- |
+| **TyranoScript / TyranoBuilder** | `LocalGameHTTPServer` + `WKWebView` + `WebBridge` | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` 本地沙盒实时镜像 | 原生 `WKWebView` JS JIT | 支持音频自动解锁、手势映射、强制跳过视频、文字 Hook 与自定义字体注入 |
+| **RPG Maker MV / MZ** | `LocalGameHTTPServer` + `WKWebView` + 虚拟按键 | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` (`rmmzsave` / `RPG File*`) 镜像 | 原生 `WKWebView` JS JIT | 支持根目录与 `www/` 双入口识别、虚拟方向键/OK/Cancel/Menu/Shift；暂不支持 PC 专有 NW.js 原生二进制扩展 |
+| **WebGAL** | `LocalGameHTTPServer` + `WKWebView` + `WebBridge` | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` 镜像 | 原生 `WKWebView` JS JIT | 支持对白文本 Hook、自定义字体映射、横竖屏锁定与安全区适配 |
+| **Monogatari** | `LocalGameHTTPServer` + `WKWebView` + `WebBridge` | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` 镜像 | 原生 `WKWebView` JS JIT | 支持本地 HTTP `Range` 音视频流与触控手势映射 |
+| **Twine (2.x / SugarCube / Harlowe)** | `LocalGameHTTPServer` + `WKWebView` + `WebBridge` | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` 镜像 | 原生 `WKWebView` JS JIT | 自动识别单文件 HTML `<tw-storydata>` 入口 |
+| **Light.vn (Web) / Construct HTML5** | `LocalGameHTTPServer` + `WKWebView` + `WebBridge` | ✅ Phase 1 已实现 | `localStorage` + `IndexedDB` 镜像 | 原生 `WKWebView` JS JIT | 需用户提供 Web 导出包（`index.html` + `c2runtime.js` / `c3runtime.js` 等） |
+
+---
+
+## 阵营 B：开源与跨平台主流核心（Phase 2–4 规划）
+
+| 引擎 | 拟集成上游核心 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| **NScripter / ONScripter 全家族** (EN / RU / Jh / Yuri / Ponscripter) | `YuriSizuku/OnscripterYuri` 等 | `GPL-2.0-only` | 🗓️ Phase 2（当前仅引擎嗅探已就绪） | NSLua 集成 LuaJIT：无 JIT 走 ASM 解释器，有 JIT 动态开 `LUAJIT_MODE_ON` | 需 Phase 2 公共底座 (`SDL2 + FFmpeg + FreeType`) 后接入 |
+| **VNDS** | `chaoskagami/vndc` | `MIT` | 🗓️ Phase 2（嗅探已就绪） | 不需要 JIT | 轻量级 C++ 核心，Phase 2 与 ONScripter 同期接入 |
+| **KiriKiri2 / KiriKiriZ** | `krkrsdl2/krkrsdl2` | `MIT` | 🗓️ Phase 3（嗅探已就绪） | WAMR Fast-JIT（用于 XP3 解密插件） | 将配合 ANGLE/Metal、Alpha 透明视频 Shader 及高频 `.dll` 原生替换 |
+| **Ren'Py 8 (+ 6/7 兼容)** | `renpy/renpy` + `renpy-build` + `cpython` | `MIT` / `PSF-2.0` | 🗓️ Phase 4（嗅探已就绪） | 默认 CPython 解释器；预留 CPython 3.13+ JIT 开关 | 支持单壳动态加载外部 `game/` 目录 |
+
+---
+
+## 阵营 C & D：日系经典厂牌与同人 RPG/ADV 核心（Phase 5 规划）
+
+| 引擎 | 拟集成上游核心 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| **RealLive** | `eglaysher/rlvm` | `GPL-3.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | 需 GPLv3 兼容构建档或隔离模块 |
+| **AVG32** | `xmoezzz/siglus_rs` (AVG32) / `xkanon_fork` | `MPL-2.0` / `GPL-2.0` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
+| **AliceSoft System 3.x / 4.x** | `nunuhara/xsystem35-sdl2` & `xsystem4` | `GPL-2.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
+| **RPG Maker 2000 / 2003** | `EasyRPG/Player` + `liblcf` | `GPL-3.0-or-later` + `MIT` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
+| **RPG Maker XP / VX / VX Ace** | `mkxp-z/mkxp-z` + `ruby` | `GPL-2.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 默认 Ruby MRI；有 JIT 按需激活 YJIT | 依赖 ANGLE/Metal 与 ICU |
+
+---
+
+## 阵营 E：现代商业逆向核心（Phase 6 前置审计接入）
+
+| 引擎 | 拟审计候选仓库 | 当前状态 | 可选 JIT 策略 | 审计要点 |
+| --- | --- | --- | --- | --- |
+| **Artemis Engine** | `OWCramer/ArtemisKit` (`MPL-2.0`) | 🗓️ Phase 6（嗅探已就绪） | LuaJIT（ASM 解释器 / JIT 切换） | 确认脚本覆盖面与 Metal 音频同步能力 |
+| **CatSystem2** | `Enginehost-project/enginehost-catsystem2-plugin` | 🗓️ Phase 6（嗅探已就绪） | WAMR 插件解密可选 | 审计 `.cst`/`.hg3`/音频管线完整度 |
+| **BGI / Ethornell** | `xmoezzz/ethornell-rs` / `Cytlan/openbgi` | 🗓️ Phase 6（嗅探已就绪） | 不需要 JIT | 审计 Rust/C 核心指令集与图形覆盖 |
+| **SiglusEngine** | `xmoezzz/siglus_rs` (`MPL-2.0`) | 🗓️ Phase 6（嗅探已就绪） | 不需要 JIT | 审计 `.pck`/`.omv` 播放与存档完整性 |
+| **YU-RIS** | 暂无完整开源运行时（`RxYuris` / `yuri` 仅工具链） | 🗓️ Phase 6（嗅探已就绪） | 待定 | 需先完成规范审计并确认可运行核心再合并 |
+| **预留扩展槽位** | Majiro / QLIE / NeXAS / EntisGLS / Luca System / AdvHD / WOLF RPG Editor | 🗓️ 扩展槽已注册 | 按核心定义 | 通过 `GalCoreABI` 插件表动态挂载 |
+
+---
+
+## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 已支持 Web 套壳劫持，Phase 2–6 逐步放开原生引擎）
+- ✅ **Web 套壳 APK (Phase 1)：** 自动流式扫描 `.apk` / `.xapk` 内 `assets/www/js/rmmz_core.js` / `rpg_core.js` / `tyrano/` / `game/config.txt`，直接剥离资源交由本地 `WKWebView` 满帧运行，**不启动任何安卓兼容层**。
+- 🗓️ **原生引擎套壳 APK (Phase 2–6)：** 已在嗅探器中精准识别 KiriKiri (`*.xp3` / `libkrkr*.so`)、Ren'Py (`assets/renpy/` / `librenpython.so`)、ONScripter (`0.txt` / `libonscripter*.so`)、Artemis (`*.pfs`)、EasyRPG (`libeasyrpg*.so`)，将随对应阶段引擎落地自动激活 Tier 1 劫持。
+
+---
+
+## Tier 2：Phase 7 — 无系统 Windows 兼容层 `GalWin32Core`（规划中，严格延后至 Phase 1–6 全绿后启动）
+- **定位：** 闭源 2D / 轻 3D PC 独占视觉小说（`.exe` PE）与 KiriKiri 闭源 `.dll` 插件执行器（严禁内置完整 Windows 镜像）。
+- **架构：** Box86 / Box64 / Blink (`MIT`/`ISC`) 用户态 x86/x86_64 → ARM64 JIT（无 JIT 回退解释器）+ 精简 Win32 HLE（`kernel32`/`user32`/`gdi32`/`ddraw`/`d3d8/9→ANGLE`/`dsound/winmm` + Shift-JIS/GBK 转区）。
+
+---
+
+## Tier 3：Phase 8 — 轻量化用户态 Android 兼容层 `GalDroidCore`（规划中，严格延后至 Phase 1–6 全绿后启动）
+- **定位：** Unity / Godot / 原生 Java 等真·安卓独占 APK（严禁内置完整 Android/LineageOS 镜像，无内核、无桌面、无 GMS）。
+- **架构：** Twoyi AOT 底座 + JIT-First ART/DEX 运行时 JIT + Husk `arm64-v8a` XNU syscall 直通 + ANGLE / MoltenVK (`Apache-2.0`) + `dynarmic` (`0BSD`) ARM32 → ARM64 JIT（兼容 `armeabi-v7a`）。

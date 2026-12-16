@@ -1,0 +1,93 @@
+name: Build Precompiled Deps
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'deps/deps-manifest.json'
+      - 'CoreABI/**'
+      - 'Scripts/build-deps-ios.sh'
+      - '.github/workflows/build-deps.yml'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Force rebuild even if actions cache exists'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+jobs:
+  build-deps:
+    name: Cross-Compile iOS Deps & GalCoreABI
+    runs-on: macos-15
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Compute Dependency Hash
+        id: hash
+        run: |
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* Scripts/build-deps-ios.sh | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed DEPS_HASH=${DEPS_HASH}"
+
+      - name: Restore Precompiled Deps Cache
+        id: cache
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.force_rebuild != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: prebuilt
+          key: galnexus-deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}
+
+      - name: Install Build Tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew update
+          brew install cmake ninja
+
+      - name: Build iOS Static Libraries & XCFrameworks
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x Scripts/build-deps-ios.sh
+          bash Scripts/build-deps-ios.sh
+
+      - name: Verify XCFramework Outputs
+        run: |
+          test -d prebuilt/xcframeworks/GalCoreABI.xcframework
+          test -d prebuilt/xcframeworks/GalSharedDeps.xcframework
+          test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
+          cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
+
+      - name: Save Deps Cache (on force rebuild)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: prebuilt
+          key: galnexus-deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}
+
+      - name: Upload Deps Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: galnexus-prebuilt-deps-${{ steps.hash.outputs.deps_hash }}
+          path: |
+            prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz
+          retention-days: 30
+
+      - name: Publish Rolling Release Asset (deps-prebuilt-v1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="deps-prebuilt-v1"
+          ASSET="prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSET}" --clobber
+          else
+            gh release create "${TAG}" "${ASSET}" \
+              --title "GalNexus Prebuilt iOS Dependencies" \
+              --notes "Automated prebuilt iOS arm64 + simulator XCFrameworks for GalNexus." \
+              --prerelease
+          fi
