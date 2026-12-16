@@ -124,6 +124,41 @@ PY
   fi
 }
 
+localize_core_archive() {
+  local sdk="$1"
+  local lib_path="$2"
+  local work_dir="$3"
+  shift 3
+  local export_syms=("$@")
+
+  rm -rf "${work_dir}"
+  mkdir -p "${work_dir}"
+  local master_o="${work_dir}/master.o"
+  local syms_file="${work_dir}/exports.txt"
+  printf '%s\n' "${export_syms[@]}" > "${syms_file}"
+
+  local plat_name="ios"
+  if [[ "${sdk}" == "iphonesimulator" ]]; then
+    plat_name="ios-simulator"
+  fi
+  local sdk_ver
+  sdk_ver="$(xcrun --sdk "${sdk}" --show-sdk-version)"
+
+  # Single-object prelink resolves all intra-core C++ cross-TU calls and drops
+  # -fvisibility=hidden (private external) symbols to local non-external symbols.
+  xcrun ld -r -arch arm64 \
+    -platform_version "${plat_name}" 16.0 "${sdk_ver}" \
+    -force_load "${lib_path}" \
+    -o "${master_o}"
+
+  # Explicitly demote any remaining non-allowlisted defined globals to static local.
+  xcrun nmedit -s "${syms_file}" "${master_o}"
+
+  rm -f "${lib_path}"
+  xcrun ar -rcs "${lib_path}" "${master_o}"
+  xcrun ranlib "${lib_path}"
+}
+
 check_exported_symbols() {
   local lib_path="$1"
   local tmp_out="$2"
@@ -131,24 +166,63 @@ check_exported_symbols() {
   shift 3
   local allowed_prefixes=("$@")
 
-  xcrun nm -gU "${lib_path}" > "${tmp_out}"
+  xcrun nm -m -gU "${lib_path}" > "${tmp_out}"
   python3 - "${tmp_out}" "${lib_path}" "${mode}" "${allowed_prefixes[@]}" <<'PY'
+import re
 import sys
 
 nm_file = sys.argv[1]
 lib_path = sys.argv[2]
 mode = sys.argv[3]
 allowed = tuple(sys.argv[4:])
+weak_runtime_prefixes = (
+    "__ZNSt",
+    "__ZNKSt",
+    "__ZSt",
+    "__ZTVSt",
+    "__ZTISt",
+    "__ZTSSt",
+    "__ZTVNSt",
+    "__ZTINSt",
+    "__ZTSNSt",
+    "__ZTVN10__cxxabiv1",
+    "___clang_call_terminate",
+)
 bad = []
-found = []
+strong_found = []
+weak_runtime_count = 0
+
 with open(nm_file, "r", encoding="utf-8", errors="replace") as f:
-    for line in f:
-        parts = line.strip().split()
-        if len(parts) == 3 and parts[1] in ("T", "D", "S", "R", "C"):
-            sym = parts[2]
-            found.append(sym)
-            if not sym.startswith(allowed):
-                bad.append(line.strip())
+    for raw_line in f:
+        line = raw_line.strip()
+        if not line or line.endswith(":"):
+            continue
+        rparen = line.find(")")
+        if rparen == -1:
+            continue
+        rest = re.sub(r"\s*\[[^\]]+\]", "", line[rparen + 1:]).strip()
+        parts = rest.split()
+        if len(parts) < 2:
+            continue
+        sym = parts[-1]
+        qual = " ".join(parts[:-1])
+        is_private = "private external" in qual
+        is_weak = "weak" in qual
+
+        if is_weak and not is_private and sym.startswith(weak_runtime_prefixes):
+            weak_runtime_count += 1
+            continue
+
+        if is_private and not sym.startswith(allowed):
+            bad.append(line)
+            continue
+
+        if not sym.startswith(allowed):
+            bad.append(line)
+            continue
+
+        if not is_weak and not is_private:
+            strong_found.append(sym)
 
 if bad:
     print(f"ERROR: Unexpected exported symbols in {lib_path}:", file=sys.stderr)
@@ -156,11 +230,14 @@ if bad:
         print(" ", item, file=sys.stderr)
     sys.exit(1)
 
-if mode == "require_any" and not found:
-    print(f"ERROR: No exported symbols found in {lib_path}", file=sys.stderr)
+if mode == "require_any" and not strong_found:
+    print(f"ERROR: No strong exported symbols matching {allowed} found in {lib_path}", file=sys.stderr)
     sys.exit(1)
 
-print(f"Symbol visibility check PASSED for {lib_path} (exported count={len(found)}).")
+print(
+    f"Symbol visibility check PASSED for {lib_path} "
+    f"(strong_exported={len(strong_found)}, weak_runtime={weak_runtime_count})."
+)
 PY
 }
 
@@ -620,6 +697,10 @@ build_slice() {
   cmake -S "${ROOT_DIR}/Cores/GalCoreVNDS" -B "${bdir}/GalCoreVNDS" "${core_cmake[@]}" -DVNDC_SRC_DIR="${WORK_DIR}/src/vnds"
   cmake --build "${bdir}/GalCoreVNDS" -j "${NCPU}"
   cmake --install "${bdir}/GalCoreVNDS"
+
+  echo "==> Localizing internal C++ symbols for GalCoreONS & GalCoreVNDS (${slice_name})"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"

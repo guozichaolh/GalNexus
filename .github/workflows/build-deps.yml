@@ -58,7 +58,14 @@ jobs:
       - name: Install Build Tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja pkg-config
+          for tool in cmake ninja pkg-config; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
+            fi
+          done
+          cmake --version
+          ninja --version
+          pkg-config --version
 
       - name: Build iOS Static Libraries & XCFrameworks
         if: steps.cache.outputs.cache-hit != 'true'
