@@ -32,7 +32,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build & Package Unsigned IPA
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
 
@@ -74,7 +74,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
         run: |
           echo "Prebuilt dependencies not yet cached or released; running cold-start build..."
-          brew install cmake ninja pkg-config
+          for tool in cmake ninja pkg-config; do
+            command -v "$tool" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
+          done
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
 
@@ -87,7 +89,7 @@ jobs:
 
       - name: Install XcodeGen
         run: |
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          command -v xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Generate Xcode Project via XcodeGen
         run: |
