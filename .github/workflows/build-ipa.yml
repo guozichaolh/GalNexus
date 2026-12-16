@@ -3,6 +3,11 @@ name: Build Unsigned IPA
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'deps/deps-manifest.json'
+      - 'CoreABI/**'
+      - 'Scripts/build-deps-ios.sh'
+      - '.github/workflows/build-deps.yml'
   pull_request:
     branches: [ main ]
   workflow_dispatch:

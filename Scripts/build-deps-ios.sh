@@ -66,7 +66,6 @@ build_slice() {
     -DCMAKE_OSX_ARCHITECTURES=arm64
     -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
     -DCMAKE_BUILD_TYPE=Release
-    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
     -DCMAKE_C_VISIBILITY_PRESET=hidden
     -DCMAKE_CXX_VISIBILITY_PRESET=hidden
@@ -148,6 +147,9 @@ build_slice() {
     -DHAVE_POSIX_SPAWN=0 \
     -DHAVE_SPAWN_H=0 \
     -DHAVE_PIPE=0 \
+    -DHAVE_FUTIMESAT=0 \
+    -DHAVE_CHROOT=0 \
+    -DHAVE_WAITPID=0 \
     -DCMAKE_PREFIX_PATH="${sysroot}" \
     -DCMAKE_FIND_ROOT_PATH="${sysroot}" \
     -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
@@ -220,25 +222,23 @@ build_slice "iphoneos" "ios-arm64"
 build_slice "iphonesimulator" "ios-arm64-simulator"
 
 echo "==> Creating GalCoreABI.xcframework"
+mkdir -p "${PREBUILT_DIR}/coreabi_headers"
+cp "${ROOT_DIR}/CoreABI/include/"*.h "${PREBUILT_DIR}/coreabi_headers/"
+cp "${ROOT_DIR}/CoreABI/include/module.modulemap" "${PREBUILT_DIR}/coreabi_headers/module.modulemap"
+
 xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreABI.a" \
-  -headers "${PREBUILT_DIR}/sysroot/ios-arm64/include" \
+  -headers "${PREBUILT_DIR}/coreabi_headers" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreABI.a" \
-  -headers "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/include" \
+  -headers "${PREBUILT_DIR}/coreabi_headers" \
   -output "${XCF_DIR}/GalCoreABI.xcframework"
-
-# Ensure module.modulemap + umbrella headers are staged cleanly inside each slice's Headers
-for slice in ios-arm64 ios-arm64-simulator; do
-  local_hdr_dir="${XCF_DIR}/GalCoreABI.xcframework/${slice}/Headers"
-  mkdir -p "${local_hdr_dir}"
-  cp "${ROOT_DIR}/CoreABI/include/"*.h "${local_hdr_dir}/"
-  cp "${ROOT_DIR}/CoreABI/include/module.modulemap" "${local_hdr_dir}/module.modulemap"
-done
 
 echo "==> Creating GalSharedDeps.xcframework"
 mkdir -p "${PREBUILT_DIR}/shared_headers_ios" "${PREBUILT_DIR}/shared_headers_sim"
-cp "${PREBUILT_DIR}/sysroot/ios-arm64/include/"*.h "${PREBUILT_DIR}/shared_headers_ios/"
-cp "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/include/"*.h "${PREBUILT_DIR}/shared_headers_sim/"
+cp -R "${PREBUILT_DIR}/sysroot/ios-arm64/include/." "${PREBUILT_DIR}/shared_headers_ios/"
+cp -R "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/include/." "${PREBUILT_DIR}/shared_headers_sim/"
+rm -f "${PREBUILT_DIR}/shared_headers_ios/"gal_*.h "${PREBUILT_DIR}/shared_headers_ios/module.modulemap"
+rm -f "${PREBUILT_DIR}/shared_headers_sim/"gal_*.h "${PREBUILT_DIR}/shared_headers_sim/module.modulemap"
 
 xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalSharedDeps.a" \
