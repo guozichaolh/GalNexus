@@ -173,7 +173,7 @@ build_slice() {
     -DBUILD_TESTING=OFF
   cmake --build "${bdir}/uchardet" --target libuchardet -j "${NCPU}"
   local uchardet_lib
-  uchardet_lib="$(find "${bdir}/uchardet" -name 'libuchardet.a' | head -n 1)"
+  uchardet_lib="$(find "${bdir}/uchardet" -name 'libuchardet.a' -print -quit)"
   if [[ -z "${uchardet_lib}" || ! -f "${uchardet_lib}" ]]; then
     echo "ERROR: libuchardet.a not found after build" >&2
     exit 1
@@ -190,17 +190,20 @@ build_slice() {
   cmake --build "${bdir}/CoreABI" -j "${NCPU}"
   cmake --install "${bdir}/CoreABI"
 
-  # Verify GalCoreABI exports ONLY _gal_* symbols
+  # Verify GalCoreABI exports ONLY _gal_* symbols (avoid pipe to prevent llvm-nm SIGPIPE)
   echo "==> Checking GalCoreABI symbol visibility (${slice_name})"
-  xcrun nm -gU "${sysroot}/lib/libGalCoreABI.a" | python3 - <<'PY'
+  local nm_out="${bdir}/galcore_symbols.txt"
+  xcrun nm -gU "${sysroot}/lib/libGalCoreABI.a" > "${nm_out}"
+  python3 - "${nm_out}" <<'PY'
 import sys
 bad = []
-for line in sys.stdin:
-    parts = line.strip().split()
-    if len(parts) == 3 and parts[1] in ("T", "D", "S", "R", "C"):
-        sym = parts[2]
-        if not sym.startswith("_gal_"):
-            bad.append(line.strip())
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    for line in f:
+        parts = line.strip().split()
+        if len(parts) == 3 and parts[1] in ("T", "D", "S", "R", "C"):
+            sym = parts[2]
+            if not sym.startswith("_gal_"):
+                bad.append(line.strip())
 if bad:
     print("ERROR: Non-_gal_ exported symbols found in libGalCoreABI.a:")
     for item in bad:
@@ -210,12 +213,60 @@ print("Symbol visibility check PASSED: all exported symbols use _gal_ prefix.")
 PY
 
   # 7. Merge shared deps into single static library archive
-  xcrun libtool -static -o "${sysroot}/lib/libGalSharedDeps.a" \
-    "${sysroot}/lib/libz.a" \
-    "${sysroot}/lib/libzstd.a" \
-    "${sysroot}/lib/liblzma.a" \
-    "${sysroot}/lib/libarchive.a" \
+  echo "==> Merging shared dependencies for ${slice_name}"
+  local shared_inputs=(
+    "${sysroot}/lib/libz.a"
+    "${sysroot}/lib/libzstd.a"
+    "${sysroot}/lib/liblzma.a"
+    "${sysroot}/lib/libarchive.a"
     "${sysroot}/lib/libuchardet.a"
+  )
+  if ! /usr/bin/libtool -static -o "${sysroot}/lib/libGalSharedDeps.a" "${shared_inputs[@]}"; then
+    echo "WARNING: libtool -static failed; falling back to BSD ar unpack/repack"
+    local merge_dir="${bdir}/merge_objs"
+    rm -rf "${merge_dir}"
+    mkdir -p "${merge_dir}"
+    python3 - "${merge_dir}" "${shared_inputs[@]}" <<'PY'
+import os, sys
+
+out_dir = sys.argv[1]
+idx = 0
+for lib_path in sys.argv[2:]:
+    with open(lib_path, "rb") as f:
+        magic = f.read(8)
+        if magic != b"!<arch>\n":
+            raise RuntimeError(f"Unexpected archive header in {lib_path}: {magic!r}")
+        while True:
+            hdr = f.read(60)
+            if not hdr:
+                break
+            if len(hdr) < 60:
+                raise RuntimeError(f"Truncated ar header in {lib_path}")
+            raw_name = hdr[0:16].decode("ascii", errors="replace").rstrip(" ")
+            size = int(hdr[48:58].decode("ascii").strip())
+            payload = f.read(size)
+            if size % 2 == 1:
+                f.read(1)
+            name = raw_name.rstrip("/")
+            if name.startswith("#1/"):
+                ext_len = int(name[3:])
+                name = payload[:ext_len].rstrip(b"\x00").decode("utf-8", errors="replace")
+                payload = payload[ext_len:]
+            if name in ("__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED", "/", "//"):
+                continue
+            safe_base = os.path.basename(name).replace("/", "_")
+            if not safe_base.endswith(".o"):
+                continue
+            idx += 1
+            out_path = os.path.join(out_dir, f"{idx:05d}_{safe_base}")
+            with open(out_path, "wb") as out:
+                out.write(payload)
+print(f"Extracted {idx} object files for archive merge")
+PY
+    rm -f "${sysroot}/lib/libGalSharedDeps.a"
+    find "${merge_dir}" -name '*.o' -print0 | xargs -0 xcrun ar -rcs "${sysroot}/lib/libGalSharedDeps.a"
+    xcrun ranlib "${sysroot}/lib/libGalSharedDeps.a"
+  fi
 }
 
 build_slice "iphoneos" "ios-arm64"
