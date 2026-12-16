@@ -58,12 +58,22 @@ def main() -> None:
 
     vndc_dir = Path(sys.argv[1]).resolve()
 
-    # 1. Zero.hpp: guard <GL/glew.h> and <SDL_opengl.h>
+    # 1. Zero.hpp: guard <GL/glew.h> and <SDL_opengl.h>, keep lightweight scalar typedefs for VertexController
     zero_hpp = vndc_dir / "platform" / "include" / "Zero.hpp"
     ztxt = zero_hpp.read_text(encoding="utf-8")
     if "GALNEXUS_DISABLE_DESKTOP_GL" not in ztxt:
         old_gl = "#include <GL/glew.h>\n#include <SDL_opengl.h>"
-        new_gl = "#ifndef GALNEXUS_DISABLE_DESKTOP_GL\n#include <GL/glew.h>\n#include <SDL_opengl.h>\n#endif"
+        new_gl = (
+            "#ifndef GALNEXUS_DISABLE_DESKTOP_GL\n"
+            "#include <GL/glew.h>\n"
+            "#include <SDL_opengl.h>\n"
+            "#else\n"
+            "typedef float GLfloat;\n"
+            "typedef unsigned int GLuint;\n"
+            "typedef int GLint;\n"
+            "typedef unsigned int GLenum;\n"
+            "#endif"
+        )
         if old_gl not in ztxt:
             raise RuntimeError("GL includes not found in Zero.hpp")
         zero_hpp.write_text(ztxt.replace(old_gl, new_gl, 1), encoding="utf-8")
