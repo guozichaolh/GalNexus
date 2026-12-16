@@ -23,7 +23,7 @@ permissions:
 jobs:
   build-deps:
     name: Cross-Compile iOS Deps & Native Cores
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
 
     steps:
@@ -58,8 +58,7 @@ jobs:
       - name: Install Build Tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          brew update
-          brew install cmake ninja pkg-config
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja pkg-config
 
       - name: Build iOS Static Libraries & XCFrameworks
         if: steps.cache.outputs.cache-hit != 'true'
