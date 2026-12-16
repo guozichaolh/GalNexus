@@ -24,8 +24,13 @@ clone_dep() {
   echo "==> Fetching ${name} (${url} @ ${ref})"
   git init -q "${dest}"
   git -C "${dest}" remote add origin "${url}"
-  git -C "${dest}" fetch --depth 1 origin "${ref}"
-  git -C "${dest}" checkout -q FETCH_HEAD
+  if ! git -C "${dest}" fetch --depth 1 origin "${ref}" 2>/dev/null; then
+    rm -rf "${dest}"
+    git clone -q "${url}" "${dest}"
+    git -C "${dest}" checkout -q "${ref}"
+  else
+    git -C "${dest}" checkout -q FETCH_HEAD
+  fi
 }
 
 read_manifest_phase1() {

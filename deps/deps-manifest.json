@@ -47,7 +47,7 @@
     {
       "name": "uchardet",
       "repo": "https://github.com/BYVoid/uchardet.git",
-      "ref": "4e685757780c363e8076b4c3d3f7a4489fc62779",
+      "ref": "4e685757780cb3c652fc6c9ec759f62888969ec9",
       "ref_type": "commit",
       "license": "MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later",
       "phase": 1,
