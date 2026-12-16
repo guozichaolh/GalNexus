@@ -192,6 +192,7 @@ build_thirdparty_for_slice() {
   local common_cmake=(
     -G Ninja
     -DCMAKE_SYSTEM_NAME=iOS
+    -DCMAKE_SYSTEM_PROCESSOR=arm64
     -DCMAKE_OSX_SYSROOT="${sdk}"
     -DCMAKE_OSX_ARCHITECTURES=arm64
     -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
@@ -411,6 +412,8 @@ build_thirdparty_for_slice() {
     -DSDL2IMAGE_TESTS=OFF \
     -DSDL2IMAGE_INSTALL=ON \
     -DSDL2_DIR="${sysroot}/lib/cmake/SDL2" \
+    -DZLIB_INCLUDE_DIR="${sysroot}/include" \
+    -DZLIB_LIBRARY="${sysroot}/lib/libz.a" \
     -DPNG_PNG_INCLUDE_DIR="${sysroot}/include" \
     -DPNG_LIBRARY="${sysroot}/lib/libpng16.a" \
     -DJPEG_INCLUDE_DIR="${sysroot}/include" \
@@ -477,7 +480,8 @@ build_thirdparty_for_slice() {
     TARGET_LD="${cc_bin}" \
     TARGET_AR="$(xcrun --sdk "${sdk}" --find ar) rcus" \
     TARGET_STRIP="$(xcrun --sdk "${sdk}" --find strip)" \
-    TARGET_FLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -DLUAJIT_ENABLE_JIT=1 -fvisibility=hidden" \
+    XCFLAGS="-DLUAJIT_ENABLE_JIT=1" \
+    TARGET_FLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
     BUILDMODE=static
   cp "${WORK_DIR}/src/LuaJIT/src/libluajit.a" "${sysroot}/lib/libluajit.a"
   mkdir -p "${sysroot}/include/luajit-2.1"
@@ -487,6 +491,7 @@ build_thirdparty_for_slice() {
   echo "==> Building WAMR 2.4.6 (AArch64 Interp + AOT)"
   cmake -S "${WORK_DIR}/src/WAMR" -B "${bdir}/WAMR" \
     "${common_cmake[@]}" \
+    -DCMAKE_C_FLAGS="-DWASM_DISABLE_HW_BOUND_CHECK=1 -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1" \
     -DBUILD_SHARED_LIBS=OFF \
     -DWAMR_BUILD_PLATFORM=darwin \
     -DWAMR_BUILD_TARGET=AARCH64 \
@@ -589,6 +594,7 @@ build_slice() {
   local core_cmake=(
     -G Ninja
     -DCMAKE_SYSTEM_NAME=iOS
+    -DCMAKE_SYSTEM_PROCESSOR=arm64
     -DCMAKE_OSX_SYSROOT="${sdk}"
     -DCMAKE_OSX_ARCHITECTURES=arm64
     -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
