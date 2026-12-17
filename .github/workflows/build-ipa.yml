@@ -81,12 +81,18 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
         run: |
           echo "Prebuilt dependencies not yet cached or released; running cold-start build..."
-          for tool in cmake ninja pkg-config meson; do
+          export PATH="$HOME/.cargo/bin:$PATH"
+          for tool in cmake ninja pkg-config; do
             command -v "$tool" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
           done
-          if command -v rustup >/dev/null 2>&1; then
-            rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          if ! command -v meson >/dev/null 2>&1; then
+            python3 -m pip install --quiet meson
+            export PATH="$(python3 -c 'import sys, os; print(os.path.dirname(sys.executable))'):$PATH"
           fi
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --no-modify-path
+          fi
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
 

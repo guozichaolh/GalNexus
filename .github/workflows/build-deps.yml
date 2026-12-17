@@ -102,24 +102,26 @@ jobs:
       - name: Install Build Tools & Rust iOS Targets
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          for tool in cmake ninja pkg-config meson; do
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          for tool in cmake ninja pkg-config; do
             if ! command -v "$tool" >/dev/null 2>&1; then
               HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
             fi
           done
+          if ! command -v meson >/dev/null 2>&1; then
+            python3 -m pip install --quiet meson
+            python3 -c 'import sys, os; print(os.path.dirname(sys.executable))' >> "$GITHUB_PATH"
+          fi
           if ! command -v rustup >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install rustup
-            export PATH="$(brew --prefix rustup)/bin:$PATH"
-            rustup-init -y --default-toolchain stable
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --no-modify-path
           fi
           RUST_VER="$(rustc --version 2>/dev/null | awk '{print $2}' || echo '0.0.0')"
           if python3 -c "import sys; v=tuple(int(x) for x in '${RUST_VER}'.split('.')[:2]); sys.exit(0 if v >= (1,85) else 1)"; then
             echo "Rust toolchain >= 1.85 verified (${RUST_VER})."
           else
             echo "Updating Rust toolchain from ${RUST_VER} to stable (>= 1.85 required for Edition 2024)..."
-            rustup update stable
+            rustup toolchain install stable --no-self-update
             rustup default stable
           fi
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
