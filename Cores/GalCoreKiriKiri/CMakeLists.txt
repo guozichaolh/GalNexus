@@ -126,6 +126,7 @@ target_compile_definitions(GalCoreKiriKiri PRIVATE
 target_compile_options(GalCoreKiriKiri PRIVATE
     -fvisibility=hidden
     -fvisibility-inlines-hidden
+    $<$<COMPILE_LANGUAGE:C>:-fno-common>
     $<$<COMPILE_LANGUAGE:CXX>:-fno-delete-null-pointer-checks>
 )
 

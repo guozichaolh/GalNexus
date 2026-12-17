@@ -178,9 +178,9 @@ localize_core_archive() {
   local sdk_ver
   sdk_ver="$(xcrun --sdk "${sdk}" --show-sdk-version)"
 
-  # Single-object prelink resolves all intra-core C++ cross-TU calls, forces tentative
-  # Mach-O common symbols into __DATA/__common via -d, and drops private external symbols.
-  xcrun ld -r -d -arch arm64 \
+  # Single-object prelink resolves all intra-core C++ cross-TU calls and drops
+  # -fvisibility=hidden symbols (-fno-common prevents unallocated Mach-O common symbols).
+  xcrun ld -r -arch arm64 \
     -platform_version "${plat_name}" 16.0 "${sdk_ver}" \
     -force_load "${lib_path}" \
     -o "${master_o}"
@@ -731,6 +731,7 @@ build_slice() {
     -DCMAKE_C_VISIBILITY_PRESET=hidden
     -DCMAKE_CXX_VISIBILITY_PRESET=hidden
     -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON
+    -DCMAKE_C_FLAGS=-fno-common
     -DCMAKE_INSTALL_PREFIX="${sysroot}"
     -DGAL_SYSROOT="${sysroot}"
     -DGAL_COREABI_INCLUDE="${ROOT_DIR}/CoreABI/include"
