@@ -95,7 +95,6 @@ def patch_sdl_application(krkr_dir: Path) -> None:
     if not old_cleanup_re.search(text):
         raise RuntimeError("Expected krkrsdl2_cleanup not found in SDLApplication.cpp")
     new_cleanup = (
-        "static bool g_gal_allocated_wargv = false;\n"
         "void krkrsdl2_cleanup(void)\n"
         "{\n"
         "\t_lastWindowWindow = nullptr;\n"
@@ -136,7 +135,7 @@ def patch_sdl_application(krkr_dir: Path) -> None:
         raise RuntimeError("Expected _wargv allocation anchor not found in SDLApplication.cpp")
     text = text.replace(alloc_mark, "g_gal_allocated_wargv = true;\n\t" + alloc_mark, 1)
 
-    p.write_text(f"{marker}\n" + text, encoding="utf-8")
+    p.write_text(f"{marker}\nstatic bool g_gal_allocated_wargv = false;\n" + text, encoding="utf-8")
 
 
 def patch_plugin_impl(krkr_dir: Path) -> None:
