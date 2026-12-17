@@ -821,7 +821,8 @@ build_phase4_thirdparty_for_slice() {
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libssl.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libcrypto.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libharfbuzz.a" \
-     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]]; then
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]] \
+     && xcrun nm "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" 2>/dev/null | grep -q 'PyInit_zlib'; then
     echo "========================================"
     echo "Restoring cached Phase 4 sysroot for ${slice_name}"
     echo "========================================"
@@ -993,8 +994,15 @@ txt = txt.replace("_lzmamodule.c -llzma", f"-L{shim} _lzmamodule.c -llzma")
 txt = txt.replace("zlibmodule.c -lz", f"-L{shim} zlibmodule.c -lz")
 p.write_text(txt, encoding="utf-8")
 PY
-      make Makefile
+      mkdir -p "${py_bdir}/Modules/expat" "${py_bdir}/Modules/_hacl" "${py_bdir}/Modules/_blake2" "${py_bdir}/Modules/cjkcodecs"
+      rm -f "${py_bdir}/Makefile" "${py_bdir}/Modules/config.c"
+      make -f Makefile.pre Makefile
+      grep -q 'PyInit_zlib' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit_zlib missing from Modules/config.c" >&2; exit 1; }
+      grep -q 'PyInit__ssl' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__ssl missing from Modules/config.c" >&2; exit 1; }
+      grep -q 'PyInit__struct' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__struct missing from Modules/config.c" >&2; exit 1; }
       make -j "${NCPU}" libpython3.12.a
+      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit_zlib' || { echo "ERROR: PyInit_zlib missing from libpython3.12.a" >&2; exit 1; }
+      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit__ssl' || { echo "ERROR: PyInit__ssl missing from libpython3.12.a" >&2; exit 1; }
       mkdir -p "${p4_stage}/include/python3.12" "${p4_stage}/lib"
       cp -f "${py_bdir}/libpython3.12.a" "${p4_stage}/lib/"
       cp -R "${WORK_DIR}/src/cpython/Include/." "${p4_stage}/include/python3.12/"
@@ -1233,4 +1241,4 @@ PY
 echo "==> Packing prebuilt tarball"
 tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks resources
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
-echo "Done building Phase 3 iOS dependencies and cores."
+echo "Done building Phase 4 iOS dependencies and cores."

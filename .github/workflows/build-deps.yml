@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .thirdparty-p4-cache
-          key: galnexus-thirdparty-p4-v1-${{ steps.hash.outputs.tp_p4_hash }}
+          key: galnexus-thirdparty-p4-v2-${{ steps.hash.outputs.tp_p4_hash }}
 
       - name: Setup Host Python 3.12.8 (for Cython & CPython cross-build)
         if: steps.cache.outputs.cache-hit != 'true'
@@ -107,7 +107,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .thirdparty-p4-cache
-          key: galnexus-thirdparty-p4-v1-${{ steps.hash.outputs.tp_p4_hash }}
+          key: galnexus-thirdparty-p4-v2-${{ steps.hash.outputs.tp_p4_hash }}
 
       - name: Verify XCFramework Outputs
         run: |
