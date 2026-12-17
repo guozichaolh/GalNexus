@@ -847,7 +847,7 @@ build_phase4_thirdparty_for_slice() {
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libharfbuzz.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]]; then
     xcrun nm "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" > "${bdir}/cached_py_nm.txt" 2>/dev/null || true
-    if grep -q 'PyInit_zlib' "${bdir}/cached_py_nm.txt"; then
+    if grep -q 'PyInit_zlib' "${bdir}/cached_py_nm.txt" && grep -q 'PyInit__posixsubprocess' "${bdir}/cached_py_nm.txt"; then
       p4_cache_ok=1
     fi
   fi
@@ -1029,6 +1029,7 @@ PY
       grep -q 'PyInit_zlib' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit_zlib missing from Modules/config.c" >&2; exit 1; }
       grep -q 'PyInit__ssl' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__ssl missing from Modules/config.c" >&2; exit 1; }
       grep -q 'PyInit__struct' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__struct missing from Modules/config.c" >&2; exit 1; }
+      grep -q 'PyInit__posixsubprocess' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__posixsubprocess missing from Modules/config.c" >&2; exit 1; }
       make -j "${NCPU}" libpython3.12.a Modules/expat/libexpat.a Modules/_hacl/libHacl_Hash_SHA2.a
       merge_static_archives "${py_bdir}/libpython3.12.merged.a" "${py_bdir}/merge_extra" \
         "${py_bdir}/libpython3.12.a" \
@@ -1036,7 +1037,7 @@ PY
         "${py_bdir}/Modules/_hacl/libHacl_Hash_SHA2.a"
       mv -f "${py_bdir}/libpython3.12.merged.a" "${py_bdir}/libpython3.12.a"
       xcrun nm "${py_bdir}/libpython3.12.a" > "${py_bdir}/libpython3.12.nm.txt"
-      for req_sym in PyInit_zlib PyInit__ssl PyInit_pyexpat XML_ParserCreate PyInit__sha2; do
+      for req_sym in PyInit_zlib PyInit__ssl PyInit_pyexpat XML_ParserCreate PyInit__sha2 PyInit__posixsubprocess; do
         grep -q "${req_sym}" "${py_bdir}/libpython3.12.nm.txt" || { echo "ERROR: ${req_sym} missing from libpython3.12.a" >&2; exit 1; }
       done
       mkdir -p "${p4_stage}/include/python3.12" "${p4_stage}/lib"
@@ -1294,6 +1295,16 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
 
     add_file(zf, boot_py, "gal_renpy_bootstrap.py")
     add_file(zf, py2_py, "gal_renpy_py2compat.py")
+    scproxy_src = (
+        '"""Minimal Darwin _scproxy shim for iOS static CPython (matches renpy-build)."""\n'
+        "def _get_proxy_settings():\n"
+        "    return {'exclude_simple': 1}\n\n"
+        "def _get_proxies():\n"
+        "    return {}\n"
+    )
+    if "_scproxy.py" not in written:
+        written.add("_scproxy.py")
+        zf.writestr("_scproxy.py", scproxy_src)
 
     names = set(zf.namelist())
     required = [
@@ -1308,6 +1319,7 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
         "renpy/gl2/assimp.py",
         "gal_renpy_bootstrap.py",
         "gal_renpy_py2compat.py",
+        "_scproxy.py",
     ]
     missing = [item for item in required if item not in names]
     if missing:

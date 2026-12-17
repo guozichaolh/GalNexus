@@ -192,6 +192,7 @@ fcntl -DPy_BUILD_CORE_BUILTIN fcntlmodule.c
 grp -DPy_BUILD_CORE_BUILTIN grpmodule.c
 resource -DPy_BUILD_CORE_BUILTIN resource.c
 termios -DPy_BUILD_CORE_BUILTIN termios.c
+_posixsubprocess -DPy_BUILD_CORE_BUILTIN _posixsubprocess.c
 """
     (mods_dir / "Setup.local").write_text(setup_local, encoding="utf-8")
 
