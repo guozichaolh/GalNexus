@@ -136,8 +136,11 @@ target_include_directories(GalCoreRenPy PRIVATE
     "${GAL_SYSROOT}/include/fribidi"
     "${GAL_SYSROOT}/include"
     "${RENPY_INC_DIR}"
+    "${RENPY_SRC_DIR}"
     "${RENPY_SRC_DIR}/src"
     "${RENPY_GEN_DIR}"
+    "${PYGAME_SDL2_SRC_DIR}"
+    "${PYGAME_SDL2_SRC_DIR}/include"
     "${PYGAME_SDL2_SRC_DIR}/src"
     "${PYGAME_SDL2_GEN_DIR}"
 )
