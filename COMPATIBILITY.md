@@ -25,6 +25,10 @@
 | **Ren'Py 8 (+ 6/7 兼容)** | `renpy/renpy` + `renpy-build` + `cpython` | `MIT` / `PSF-2.0` | 🗓️ Phase 4（嗅探已就绪） | 默认 CPython 解释器；预留 CPython 3.13+ JIT 开关 | 支持单壳动态加载外部 `game/` 目录 |
 
 > **Phase 2 新增公共底座实测状态：** SDL2 `2.32.10` + `SDL2_image` `2.8.12` + `SDL2_ttf` `2.24.0` + `SDL2_mixer` `2.8.2` + 裁剪 LGPL FFmpeg `7.1.6` + WAMR `2.4.6` + LuaJIT `v2.1` + Metal/ASTC/Alpha-Video 渲染器 + `AVAudioEngine` 拉取音频主机 + Tyranor 级 NW.js `fs`/`path` 沙盒垫片均已集成，并在 ACG 新 UI（全界面 >= 14pt 大字 + SFW 二次元 API 壁纸与 iOS 27.3 兼容适配）下完成自动化单测。
+>
+> **Phase 3 CI 实测与产物验证记录（commit `aac81d8`）：**
+> - `Build Precompiled Deps`（Run [`49957368004`](https://github.com/guozichaolh/GalNexus/actions/runs/49957368004)，`macos-15-intel`）：`ios-arm64` 与 `ios-arm64-simulator` 双切片全部编译通过并完成 Mach-O 符号局部化审计（`libGalCoreABI.a` `strong_exported=44`，`libGalCoreONS.a`/`libGalCoreVNDS.a`/`libGalCoreKiriKiri.a` 均为 `strong_exported=1, weak_runtime=0`），产出含 `GalCoreKiriKiri.xcframework` 在内的预编译包。
+> - `Build Unsigned IPA`（Run [`49958483397`](https://github.com/guozichaolh/GalNexus/actions/runs/49958483397)，`macos-26` / Xcode 26.6 / iOS 26.5 Simulator）：XcodeGen 生成成功；`GalNexusUnitTests` **17/17 全部通过**（含 `testPhase3KiriKiriCoreRegistered`、`testMultiEngineFiveSwitchZeroLeak`、`testWAMRXP3DecryptBufferTransform`、`testAPKSmartHijackAndTier3Classification`）；Release `iphoneos arm64` 编译链接成功，产出 [`GalNexus-Phase3-unsigned.ipa`](https://github.com/guozichaolh/GalNexus/actions/runs/49958483397)（ZIP Artifact `GalNexus-Phase3-unsigned-ipa` `7,863,772` bytes；`.ipa` 文件 `7.5M`，SHA256 `1f9543479c451b990fdbe5eddfafd3e142d9e26cdb3d0bc59b68f108cc50915c`）。
 
 ---
 
