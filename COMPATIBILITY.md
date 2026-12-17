@@ -36,15 +36,23 @@
 
 ---
 
-## 阵营 C & D：日系经典厂牌与同人 RPG/ADV 核心（Phase 5 规划）
+## 阵营 C & D：日系经典厂牌与同人 RPG/ADV 核心（Phase 5 已完成）
 
-| 引擎 | 拟集成上游核心 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
+| 引擎 | 上游核心与版本 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| **RealLive** | `eglaysher/rlvm` | `GPL-3.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | 需 GPLv3 兼容构建档或隔离模块 |
-| **AVG32** | `xmoezzz/siglus_rs` (AVG32) / `xkanon_fork` | `MPL-2.0` / `GPL-2.0` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
-| **AliceSoft System 3.x / 4.x** | `nunuhara/xsystem35-sdl2` & `xsystem4` | `GPL-2.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
-| **RPG Maker 2000 / 2003** | `EasyRPG/Player` + `liblcf` | `GPL-3.0-or-later` + `MIT` | 🗓️ Phase 5（嗅探已就绪） | 不需要 JIT | Phase 5 接入 |
-| **RPG Maker XP / VX / VX Ace** | `mkxp-z/mkxp-z` + `ruby` | `GPL-2.0-or-later` | 🗓️ Phase 5（嗅探已就绪） | 默认 Ruby MRI；有 JIT 按需激活 YJIT | 依赖 ANGLE/Metal 与 ICU |
+| **RealLive** | `xmoezzz/siglus_rs` (`crates/reallive`, `04deac3433ded8b9`) | `MPL-2.0` | ✅ Phase 5A 已集成 (`GalCoreRealLive.xcframework`) | 不需要 JIT | 纯 Rust 引擎核心，支持 Seen/G00/PDT 渲染与对白文本 Hook |
+| **AVG32** | `xmoezzz/siglus_rs` (`crates/avg32`, `04deac3433ded8b9`) | `MPL-2.0` | ✅ Phase 5A 已集成 (`GalCoreAVG32.xcframework`) | 不需要 JIT | 纯 Rust 引擎核心，支持 PDT/CG 渲染与对白文本 Hook |
+| **AliceSoft System 3.x** | `nunuhara/xsystem35-sdl2` (`1cd949f597c0`) | `GPL-2.0-or-later` | ✅ Phase 5A 已集成 (`GalCoreXSystem35.xcframework`) | 不需要 JIT | 接入 GalNexus 虚拟 SDL2 帧缓冲与 `AVAudioEngine` 音频拉取、Shift-JIS→UTF-8 对白 Hook |
+| **AliceSoft System 4.x** | `nunuhara/xsystem4` (`f872db675204d0ac`) + `libsys4` (`5fdced55735778bb`) | `GPL-2.0-or-later` | ✅ Phase 5B 已集成 (`GalCoreXSystem4.xcframework`) | 不需要 JIT | 接入 ANGLE Metal OpenGL ES 3.0（`libEGL`/`libGLESv2`）、Flex/Bison INI 解析、`.ain`/`.afa`/`.ald` 与对白 Hook |
+| **RPG Maker 2000 / 2003** | `EasyRPG/Player` (`0.8.1.1`) + `liblcf` (`0.8.1`) | `GPL-3.0-or-later` + `MIT` | ✅ Phase 5A 已集成 (`GalCoreEasyRPG.xcframework`) | 不需要 JIT | 支持 `RPG_RT.ldb`/`RPG_RT.lmt` 侦测、存档状态与音视频回调 |
+| **RPG Maker XP / VX / VX Ace** | `mkxp-z/mkxp-z` (`a8f9d9ee331034b7`) + `ruby` (`3.3.7`) | `GPL-2.0-or-later` / `Ruby` | ✅ Phase 5B 已集成 (`GalCoreMkxpZ.xcframework`) | 默认静态 Ruby 3.3.7 MRI；有 JIT 动态激活 Ruby YJIT | 含 32 项静态扩展（`Init_zlib`/`Init_openssl`）与 `ruby_stdlib.zip`、ANGLE Metal ES2/3、PhysFS、OpenAL-Soft、SDL2_sound、Theora |
+
+> **Phase 5A CI 实测记录（commit `4e15c2a`）：**
+> - `Build Precompiled Deps`（Run [`50049243540`](https://github.com/guozichaolh/GalNexus/actions/runs/50049243540)）与 `Build Unsigned IPA`（Run [`50057336732`](https://github.com/guozichaolh/GalNexus/actions/runs/50057336732)，`19m19s`）：`GalNexusUnitTests` **22/22 通过**，Release `.ipa` 包大小 `40M`。
+>
+> **Phase 5B CI 实测与产物验证记录（commit `051b924`）：**
+> - `Build Precompiled Deps`（Run [`50109094566`](https://github.com/guozichaolh/GalNexus/actions/runs/50109094566)，`macos-15`，总耗时 `46m24s`，`DEPS_HASH=47313d691a6b7e90`）：`ios-arm64` 与 `ios-arm64-simulator` 双切片全部通过 27 个主底座静态库与 10 个 Phase 5B 静态库（TurboJPEG/cglm/libffi/PhysFS/OpenAL-Soft/SDL2_sound/Theora/theoraplay/YAML/Ruby 3.3.7+YJIT）Mach-O 平台审计，全部 11 个符号局部化审计通过（`libGalCoreABI.a` `strong_exported=44, weak_runtime=0`；`GalCoreONS`/`GalCoreVNDS`/`GalCoreKiriKiri`/`GalCoreRenPy`/`GalCoreAVG32`/`GalCoreRealLive`/`GalCoreXSystem35`/`GalCoreEasyRPG`/`GalCoreXSystem4`/`GalCoreMkxpZ` 均为 `strong_exported=1, weak_runtime=0`），内置 ANGLE Metal (`angle-2026-12-11-f324db16`) `libEGL.xcframework` & `libGLESv2.xcframework`，打包 `renpy_runtime.zip`（`6.97 MB, 1378 files`）、`ruby_stdlib.zip`（`2.03 MB, 1001 files`）与 `GalNexus-Deps-ios-arm64.tar.gz`（`128M`）。
+> - `Build Unsigned IPA`（Run [`50118808545`](https://github.com/guozichaolh/GalNexus/actions/runs/50118808545)，`macos-26` / Xcode `26.6` / iOS `26.5` Simulator，Job 耗时 `6m20s`）：XcodeGen 生成成功；`GalNexusUnitTests` **25/25 全部通过（0 failures，耗时 `19.732 (22.809)` 秒）**，包含 `CoreABITests` 20/20（`testPhase5BCoresRegistered`、`testPhase5BMkxpZRubyAndANGLESelftest`、`testPhase5BXSystem4ANGLEMetalGLES3Selftest`、10 核心 `testMultiEngineFiveSwitchZeroLeak` 等）、`EngineDetectorTests` 3/3（含 `testAPKSmartHijackAndTier3Classification`）、`LocalGameHTTPServerTests` 1/1 及 `WebSavePersistenceTests` 1/1；Release `iphoneos arm64` 编译打包产出 [`GalNexus-Phase5-unsigned.ipa`](https://github.com/guozichaolh/GalNexus/actions/runs/50118808545)（ZIP Artifact `GalNexus-Phase5-unsigned-ipa` `53,155,894` bytes；`.ipa` 文件 `52M`，SHA256 `699334c30c8bf74946c311393554200bf2dd7bbce23a6b692e4a7ce4e19d00d8`）。
 
 ---
 
@@ -61,11 +69,13 @@
 
 ---
 
-## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–4 KiriKiri / Ren'Py 原生已激活）
+## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–5 原生核心已激活）
 - ✅ **Web 套壳 APK (Phase 1)：** 自动流式扫描 `.apk` / `.xapk` 内 `assets/www/js/rmmz_core.js` / `rpg_core.js` / `tyrano/` / `game/config.txt`，直接剥离资源交由本地 `WKWebView` 满帧运行，**不启动任何安卓兼容层**。
+- ✅ **ONScripter 套壳 APK (Phase 2)：** 识别 `0.txt` / `libonscripter*.so` 等资源直连 `GalCoreONS.xcframework`。
 - ✅ **KiriKiri 套壳 APK (Phase 3)：** 导入含有 `assets/*.xp3`、`assets/startup.tjs`、`assets/data/startup.tjs` 或 `libkrkr*.so` / `libtvp*.so` 的安卓 APK 时，自动剥离外层安卓壳直连原生 `GalCoreKiriKiri.xcframework`。
 - ✅ **Ren'Py 套壳 / RAPT APK (Phase 4)：** 导入含有 `assets/renpy/`、`assets/x-game/`、`assets/game/*.rpa|.rpyc` 或 `librenpython.so` 的安卓 APK 时，自动剥离安卓壳并展开 `x-` RAPT 命名空间直连原生 `GalCoreRenPy.xcframework`。
-- 🗓️ **其余原生引擎套壳 APK (Phase 5–6)：** 已在嗅探器中精准识别 ONScripter (`0.txt` / `libonscripter*.so`)、Artemis (`*.pfs`)、EasyRPG (`libeasyrpg*.so`)，将随对应阶段引擎落地自动激活 Tier 1 劫持。
+- ✅ **阵营 C & D 套壳 APK (Phase 5)：** 自动识别 EasyRPG (`libeasyrpg*.so` / `RPG_RT.ldb`)、AVG32/RealLive (`Gameexe.ini` + `PDT/`/`G00/`)、AliceSoft System 3.x (`libxsystem35` / `.ald`)、System 4.x (`libxsystem4` / `.ain`/`.afa`/`System40.ini`) 及 RPG Maker XP/VX/VX Ace (`libmkxp` / `Game.rgss*`/`Scripts.r*data*`) 套壳 APK，直连对应原生 `.xcframework`。
+- 🗓️ **阵营 E 原生引擎套壳 APK (Phase 6)：** 已在嗅探器中识别 Artemis (`*.pfs`) 等特征，将随 Phase 6 引擎核心落地激活 Tier 1 劫持。
 
 ---
 
