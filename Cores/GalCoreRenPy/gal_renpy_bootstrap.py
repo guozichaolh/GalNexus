@@ -108,6 +108,47 @@ def resolve_basedir(raw_game_path: str, cache_dir: str) -> str:
     return str(p)
 
 
+def _gal_say_filter(text: str) -> str:
+    if text:
+        _galnexus_renpy.publish_text("", str(text))
+    return text
+
+
+def _gal_periodic() -> None:
+    renpy_mod = sys.modules.get("renpy")
+    if renpy_mod is None:
+        return
+    sig = _galnexus_renpy.poll_signals()
+    if not sig:
+        return
+    mem_pressure = sig.get("memory_pressure", 0)
+    if mem_pressure >= 2:
+        renpy_mod.free_memory()
+        if hasattr(renpy_mod.display, "im") and hasattr(renpy_mod.display.im, "cache"):
+            renpy_mod.display.im.cache.clear()
+        gc.collect()
+    elif mem_pressure == 1:
+        renpy_mod.free_memory()
+
+    save_req = sig.get("save_slot", -1)
+    if save_req >= 0:
+        try:
+            renpy_mod.save(f"galnexus-{save_req}", extra_info="GalNexus QuickSave")
+            _galnexus_renpy.notify_save(save_req)
+        except Exception as exc:
+            _log(2, f"Ren'Py save_state failed: {exc}")
+
+    load_req = sig.get("load_slot", -1)
+    if load_req >= 0:
+        try:
+            renpy_mod.load(f"galnexus-{load_req}")
+        except Exception as exc:
+            _log(2, f"Ren'Py load_state failed: {exc}")
+
+    if sig.get("quit_requested", False):
+        renpy_mod.exports.quit(relaunch=False, status=0, save=False)
+
+
 def _install_font_and_memory_config(
     renpy_mod,
     save_dir: str,
@@ -115,6 +156,8 @@ def _install_font_and_memory_config(
     tex_limit_mb: int,
     custom_font_path: str = "",
 ) -> None:
+    import renpy.config  # type: ignore
+
     cfg = renpy_mod.config
     cfg.save_directory = save_dir
     if tex_limit_mb <= 512:
@@ -140,46 +183,11 @@ def _install_font_and_memory_config(
         cfg.font_replacement_map["DejaVuSans.ttf"] = (fonts[0], False, False)
 
     # Dialogue hook -> CoreABI text_hook_cb
-    def _gal_say_filter(text: str) -> str:
-        if text:
-            _galnexus_renpy.publish_text("", str(text))
-        return text
-
     cfg.say_menu_text_filter = _gal_say_filter
 
     # Host signal handler inside Ren'Py's periodic callback loop
-    def _gal_periodic() -> None:
-        sig = _galnexus_renpy.poll_signals()
-        if not sig:
-            return
-        mem_pressure = sig.get("memory_pressure", 0)
-        if mem_pressure >= 2:
-            renpy_mod.free_memory()
-            if hasattr(renpy_mod.display, "im") and hasattr(renpy_mod.display.im, "cache"):
-                renpy_mod.display.im.cache.clear()
-            gc.collect()
-        elif mem_pressure == 1:
-            renpy_mod.free_memory()
-
-        save_req = sig.get("save_slot", -1)
-        if save_req >= 0:
-            try:
-                renpy_mod.save(f"galnexus-{save_req}", extra_info="GalNexus QuickSave")
-                _galnexus_renpy.notify_save(save_req)
-            except Exception as exc:
-                _log(2, f"Ren'Py save_state failed: {exc}")
-
-        load_req = sig.get("load_slot", -1)
-        if load_req >= 0:
-            try:
-                renpy_mod.load(f"galnexus-{load_req}")
-            except Exception as exc:
-                _log(2, f"Ren'Py load_state failed: {exc}")
-
-        if sig.get("quit_requested", False):
-            renpy_mod.exports.quit(relaunch=False, status=0, save=False)
-
-    cfg.periodic_callbacks.append(_gal_periodic)
+    if _gal_periodic not in cfg.periodic_callbacks:
+        cfg.periodic_callbacks.append(_gal_periodic)
 
 
 def query_cpython_jit_status() -> bool:
@@ -230,7 +238,10 @@ def launch_game(config_dict: Dict[str, Any]) -> None:
     )
 
     import pygame_sdl2  # type: ignore
+    if "pygame" not in sys.modules:
+        pygame_sdl2.import_as_pygame()
     import renpy  # type: ignore
+    import renpy.config  # type: ignore
     import renpy.bootstrap  # type: ignore
 
     # Force single-shell external game save isolation inside iOS sandbox
@@ -264,7 +275,11 @@ def run_selftest(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     )
 
     import pygame_sdl2  # type: ignore
+    if "pygame" not in sys.modules:
+        pygame_sdl2.import_as_pygame()
     import renpy  # type: ignore
+    if not hasattr(renpy, "object"):
+        renpy.import_all()
     import renpy.display.swdraw  # type: ignore
 
     # Test high-res CG allocation & explicit memory release

@@ -174,6 +174,29 @@ if [[ ! -x "${CYTHON_VENV}/bin/cython" ]]; then
   "${CYTHON_VENV}/bin/pip" install --quiet "cython==3.0.12" "setuptools<75"
 fi
 
+RENPY_PYDEPS_DIR="${WORK_DIR}/renpy-pydeps"
+if [[ ! -f "${RENPY_PYDEPS_DIR}/.ready" ]]; then
+  echo "==> Installing pure-Python runtime dependencies for renpy_runtime.zip"
+  rm -rf "${RENPY_PYDEPS_DIR}"
+  mkdir -p "${RENPY_PYDEPS_DIR}"
+  "${CYTHON_VENV}/bin/pip" install --quiet --no-compile --target "${RENPY_PYDEPS_DIR}" \
+    "six==1.17.0" \
+    "ecdsa==0.19.1" \
+    "future==1.0.0" \
+    "requests==2.32.3" \
+    "urllib3==2.2.3" \
+    "certifi>=2024.8.30" \
+    "charset-normalizer==3.4.0" \
+    "idna==3.10" \
+    "rsa==4.9" \
+    "pyasn1==0.6.1" \
+    "PySocks==1.7.1" \
+    "pefile==2024.8.26" \
+    "websockets==14.1" \
+    "truststore==0.10.0"
+  touch "${RENPY_PYDEPS_DIR}/.ready"
+fi
+
 echo "==> Generating pygame_sdl2 Cython sources & staging headers"
 (
   cd "${WORK_DIR}/src/pygame_sdl2"
@@ -1193,8 +1216,9 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreRenPy.a" \
   -output "${XCF_DIR}/GalCoreRenPy.xcframework"
 
-echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pygame_sdl2 + Ren'Py 8 + bootstrap)"
+echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pure-Python deps + pygame_sdl2 + Ren'Py 8 + bootstrap)"
 python3 - "${WORK_DIR}/src/cpython/Lib" \
+           "${RENPY_PYDEPS_DIR}" \
            "${WORK_DIR}/src/pygame_sdl2/src/pygame_sdl2" \
            "${WORK_DIR}/src/renpy/renpy" \
            "${ROOT_DIR}/Cores/GalCoreRenPy/gal_renpy_bootstrap.py" \
@@ -1204,18 +1228,26 @@ python3 - "${WORK_DIR}/src/cpython/Lib" \
 import pathlib, sys, zipfile
 
 py_lib = pathlib.Path(sys.argv[1])
-pg_dir = pathlib.Path(sys.argv[2])
-rp_dir = pathlib.Path(sys.argv[3])
-boot_py = pathlib.Path(sys.argv[4])
-py2_py = pathlib.Path(sys.argv[5])
-ios_lib = pathlib.Path(sys.argv[6])
-out_zip = pathlib.Path(sys.argv[7])
+pydeps_dir = pathlib.Path(sys.argv[2])
+pg_dir = pathlib.Path(sys.argv[3])
+rp_dir = pathlib.Path(sys.argv[4])
+boot_py = pathlib.Path(sys.argv[5])
+py2_py = pathlib.Path(sys.argv[6])
+ios_lib = pathlib.Path(sys.argv[7])
+out_zip = pathlib.Path(sys.argv[8])
 out_zip.parent.mkdir(parents=True, exist_ok=True)
 
 skip_lib_dirs = {
     "test", "__pycache__", "idlelib", "tkinter", "turtledemo",
     "ensurepip", "venv", "unittest", "pydoc_data", "lib2to3"
 }
+
+written = set()
+def add_file(zf: zipfile.ZipFile, src: pathlib.Path, arc: str) -> None:
+    if arc in written:
+        return
+    written.add(arc)
+    zf.write(src, arc)
 
 with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for p in py_lib.rglob("*"):
@@ -1226,29 +1258,62 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
             continue
         if p.suffix in (".pyc", ".pyo", ".exe", ".dll", ".whl", ".a"):
             continue
-        zf.write(p, rel.as_posix())
+        add_file(zf, p, rel.as_posix())
+
+    for p in pydeps_dir.rglob("*"):
+        if p.is_dir():
+            continue
+        rel = p.relative_to(pydeps_dir)
+        if any(
+            part in ("__pycache__", "bin")
+            or part.endswith(".dist-info")
+            or part.endswith(".egg-info")
+            for part in rel.parts
+        ):
+            continue
+        if p.suffix not in (".py", ".pem"):
+            continue
+        add_file(zf, p, rel.as_posix())
 
     for sc in ios_lib.glob("_sysconfigdata_*.py"):
-        zf.write(sc, sc.name)
+        add_file(zf, sc, sc.name)
 
     for p in pg_dir.rglob("*"):
         if p.is_dir() or "__pycache__" in p.parts:
             continue
         if p.suffix not in (".py", ".ttf", ".txt"):
             continue
-        zf.write(p, (pathlib.Path("pygame_sdl2") / p.relative_to(pg_dir)).as_posix())
+        add_file(zf, p, (pathlib.Path("pygame_sdl2") / p.relative_to(pg_dir)).as_posix())
 
     for p in rp_dir.rglob("*"):
         if p.is_dir() or "__pycache__" in p.parts:
             continue
         if p.suffix in (".pyx", ".pxd", ".c", ".cc", ".cpp", ".h", ".pyc", ".pyo"):
             continue
-        zf.write(p, (pathlib.Path("renpy") / p.relative_to(rp_dir)).as_posix())
+        add_file(zf, p, (pathlib.Path("renpy") / p.relative_to(rp_dir)).as_posix())
 
-    zf.write(boot_py, "gal_renpy_bootstrap.py")
-    zf.write(py2_py, "gal_renpy_py2compat.py")
+    add_file(zf, boot_py, "gal_renpy_bootstrap.py")
+    add_file(zf, py2_py, "gal_renpy_py2compat.py")
 
-print(f"Packed renpy_runtime.zip ({out_zip.stat().st_size / (1024*1024):.2f} MB)")
+    names = set(zf.namelist())
+    required = [
+        "encodings/__init__.py",
+        "six.py",
+        "ecdsa/__init__.py",
+        "future/__init__.py",
+        "pygame_sdl2/__init__.py",
+        "renpy/__init__.py",
+        "renpy/vc_version.py",
+        "renpy/styledata/__init__.py",
+        "renpy/gl2/assimp.py",
+        "gal_renpy_bootstrap.py",
+        "gal_renpy_py2compat.py",
+    ]
+    missing = [item for item in required if item not in names]
+    if missing:
+        raise RuntimeError(f"renpy_runtime.zip missing required entries: {missing}")
+
+print(f"Packed renpy_runtime.zip ({out_zip.stat().st_size / (1024*1024):.2f} MB, {len(written)} files)")
 PY
 
 echo "==> Packing prebuilt tarball"

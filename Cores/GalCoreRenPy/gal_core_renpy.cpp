@@ -319,15 +319,46 @@ static void log_python_exception(RenPyCoreState *state, const char *ctx) {
 
     std::string detail = ctx ? std::string(ctx) + ": " : "";
     if (pvalue) {
+        detail += Py_TYPE(pvalue)->tp_name ? std::string(Py_TYPE(pvalue)->tp_name) + ": " : "";
         PyObject *str_obj = PyObject_Str(pvalue);
         if (str_obj) {
             const char *utf8 = PyUnicode_AsUTF8(str_obj);
             if (utf8) detail += utf8;
             Py_DECREF(str_obj);
         }
+        PyObject *tb_mod = PyImport_ImportModule("traceback");
+        if (tb_mod) {
+            PyObject *fmt_fn = PyObject_GetAttrString(tb_mod, "format_exception");
+            if (fmt_fn && PyCallable_Check(fmt_fn)) {
+                PyObject *exc_list = PyObject_CallFunctionObjArgs(
+                    fmt_fn,
+                    ptype ? ptype : Py_None,
+                    pvalue,
+                    ptraceback ? ptraceback : Py_None,
+                    nullptr
+                );
+                if (exc_list && PyList_Check(exc_list)) {
+                    PyObject *sep = PyUnicode_FromString("");
+                    PyObject *joined = sep ? PyUnicode_Join(sep, exc_list) : nullptr;
+                    if (joined) {
+                        const char *tb_utf8 = PyUnicode_AsUTF8(joined);
+                        if (tb_utf8 && tb_utf8[0] != '\0') {
+                            detail += " | ";
+                            detail += tb_utf8;
+                        }
+                        Py_DECREF(joined);
+                    }
+                    Py_XDECREF(sep);
+                }
+                Py_XDECREF(exc_list);
+            }
+            Py_XDECREF(fmt_fn);
+            Py_DECREF(tb_mod);
+        }
     } else {
         detail += "Unknown Python error";
     }
+    PyErr_Clear();
     Py_XDECREF(ptype);
     Py_XDECREF(pvalue);
     Py_XDECREF(ptraceback);
