@@ -215,7 +215,7 @@ def patch_plugin_impl(krkr_dir: Path) -> None:
     )
 
     getlist_re = re.compile(
-        r"(for\s*\(\s*i\s*=\s*TVPPluginVector\.Vector\.begin\(\);\s*i\s*!=\s*TVPPluginVector\.Vector\.end\(\);\s*i\+\+\)\s*\r?\n\s*\{\s*\r?\n[^\}]+\})"
+        r"(array->PropSetByNum\(\s*TJS_MEMBERENSURE,\s*idx\+\+,\s*&val,\s*array\s*\);\s*\r?\n\s*\})"
     )
     if not getlist_re.search(text):
         raise RuntimeError("Expected Plugins.getList loop not found in PluginImpl.cpp")
