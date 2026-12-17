@@ -4,6 +4,7 @@
 #include "gal_sdl_host.h"
 
 #include <GLES3/gl3.h>
+#define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 #include <al.h>
 #include <alc.h>
@@ -171,7 +172,14 @@ static void selftest_ruby_fn(void *raw) {
     VALUE res = rb_eval_string_protect(code, &state);
     if (state != 0 || NIL_P(res)) {
         a->ok = false;
-        a->error = "Embedded Ruby 3.3 evaluation failed during selftest";
+        VALUE exc = rb_errinfo();
+        if (!NIL_P(exc)) {
+            VALUE str = rb_obj_as_string(exc);
+            a->error = std::string("Embedded Ruby 3.3 exception: ") + (NIL_P(str) ? "unknown" : StringValueCStr(str));
+            rb_set_errinfo(Qnil);
+        } else {
+            a->error = "Embedded Ruby 3.3 evaluation failed during selftest";
+        }
         return;
     }
     a->report = StringValueCStr(res);
@@ -179,7 +187,9 @@ static void selftest_ruby_fn(void *raw) {
 }
 
 static bool run_mkxpz_selftest(GalMkxpContext *ctx) {
-    ensure_ruby_stdlib_extracted(ctx);
+    if (!ensure_ruby_stdlib_extracted(ctx)) {
+        return false;
+    }
 
     // 1. Real embedded Ruby 3.3 VM check (with Zlib static extension & RubyVM::YJIT probe)
     SelftestRubyArgs rargs;
@@ -217,6 +227,7 @@ static bool run_mkxpz_selftest(GalMkxpContext *ctx) {
     alcCloseDevice(alcDev);
 
     // 4. Real ANGLE Metal GLES 2.0/3.0 context & SwapWindow check
+    SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "galnexus");
     SDL_SetHint(SDL_HINT_AUDIODRIVER, "galnexus");
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
@@ -310,6 +321,7 @@ static void write_runtime_mkxp_json(GalMkxpContext *ctx) {
 }
 
 static void mkxpz_worker_main(GalMkxpContext *ctx) {
+    SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "galnexus");
     SDL_SetHint(SDL_HINT_AUDIODRIVER, "galnexus");
     SDL_setenv("SDL_VIDEODRIVER", "galnexus", 1);
@@ -597,7 +609,7 @@ int gal_mkxpz_ruby_boot_if_needed(bool yjit_enabled, uint32_t yjit_cache_mb, std
     ruby_init();
 
     std::string yjitSizeArg = "--yjit-exec-mem-size=" + std::to_string(yjit_cache_mb > 0 ? yjit_cache_mb : 32);
-    std::vector<const char *> rubyArgs{"mkxp-z", "-e", ""};
+    std::vector<const char *> rubyArgs{"mkxp-z", "--disable-gems", "-e", ""};
     if (yjit_enabled) {
         rubyArgs.push_back("--yjit");
         rubyArgs.push_back(yjitSizeArg.c_str());

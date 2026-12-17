@@ -1656,7 +1656,8 @@ build_phase5b_thirdparty_for_slice() {
      && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libruby.3.3-static.a" \
      && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/rbconfig.rb" \
      && -f "${TP_P5B_CACHE_DIR}/${slice_name}/include/ruby-3.3.0/ruby.h" \
-     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/include/ruby-3.3.0/aarch64-darwin/ruby/config.h" ]]; then
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/include/ruby-3.3.0/aarch64-darwin/ruby/config.h" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/.p5b-extinit-v2" ]]; then
     p5b_cache_ok=1
   fi
 
@@ -1971,11 +1972,22 @@ PC
         make -j "${NCPU}" \
           RUSTC="${rustc_bin} --target=${rust_target}" \
           libruby.3.3-static.a exts libencs
+      rm -f "${ruby_bdir}/ext/extinit.c" "${ruby_bdir}/ext/extinit.o"
       env -u MACOSX_DEPLOYMENT_TARGET \
         PKG_CONFIG_LIBDIR="${p5b_stage}/lib/pkgconfig:${p5b_shim_root}/lib/pkgconfig" \
         SDKROOT="${sdk_path}" \
         "${dep_target_var}=16.0" \
-        make -j "${NCPU}" ext/extinit.o enc/encinit.o 2>/dev/null || true
+        make -f exts.mk ext/extinit.o
+      if ! grep -q 'Init_zlib' "${ruby_bdir}/ext/extinit.c"; then
+        echo "ERROR: Ruby ext/extinit.c missing Init_zlib registration!" >&2
+        cat "${ruby_bdir}/ext/extinit.c" >&2 || true
+        exit 1
+      fi
+      env -u MACOSX_DEPLOYMENT_TARGET \
+        PKG_CONFIG_LIBDIR="${p5b_stage}/lib/pkgconfig:${p5b_shim_root}/lib/pkgconfig" \
+        SDKROOT="${sdk_path}" \
+        "${dep_target_var}=16.0" \
+        make -j "${NCPU}" enc/encinit.o 2>/dev/null || true
 
       "${ar_bin}" d "${ruby_bdir}/libruby.3.3-static.a" main.o dmyext.o 2>/dev/null || true
       if [[ -f "${ruby_bdir}/enc/encinit.o" ]]; then
@@ -2080,6 +2092,7 @@ PY
         "${p5b_stage}/lib/rbconfig.rb" \
         "${TP_P5B_CACHE_DIR}/${slice_name}/lib/"
       cp -R "${p5b_stage}/include/." "${TP_P5B_CACHE_DIR}/${slice_name}/include/"
+      touch "${TP_P5B_CACHE_DIR}/${slice_name}/.p5b-extinit-v2"
     fi
 
     cp -R "${p5b_stage}/lib/." "${p5b_sysroot}/lib/"

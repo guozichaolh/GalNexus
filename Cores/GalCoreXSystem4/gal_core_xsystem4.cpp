@@ -12,6 +12,7 @@ int gal_xsystem4_main(int argc, char *argv[]);
 }
 
 #include <GLES3/gl3.h>
+#define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 
 #include <atomic>
@@ -172,6 +173,7 @@ static bool run_xsys4_selftest(GalXSys4Context *ctx) {
         return false;
     }
 
+    SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "galnexus");
     SDL_SetHint(SDL_HINT_AUDIODRIVER, "galnexus");
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
@@ -283,6 +285,7 @@ static void *xsys4_thread_main(void *arg) {
         return nullptr;
     }
 
+    SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "galnexus");
     SDL_SetHint(SDL_HINT_AUDIODRIVER, "galnexus");
     SDL_setenv("SDL_VIDEODRIVER", "galnexus", 1);

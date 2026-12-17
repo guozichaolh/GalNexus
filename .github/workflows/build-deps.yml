@@ -89,9 +89,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .thirdparty-p5b-cache
-          key: galnexus-thirdparty-p5b-v1-${{ steps.hash.outputs.tp_p5b_hash }}
+          key: galnexus-thirdparty-p5b-v2-${{ steps.hash.outputs.tp_p5b_hash }}
           restore-keys: |
-            galnexus-thirdparty-p5b-v1-
+            galnexus-thirdparty-p5b-v2-
 
       - name: Cache Cargo Crates for Rust Cores
         if: steps.cache.outputs.cache-hit != 'true'
@@ -188,7 +188,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .thirdparty-p5b-cache
-          key: galnexus-thirdparty-p5b-v1-${{ steps.hash.outputs.tp_p5b_hash }}
+          key: galnexus-thirdparty-p5b-v2-${{ steps.hash.outputs.tp_p5b_hash }}
 
       - name: Verify XCFramework Outputs
         run: |
