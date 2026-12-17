@@ -67,14 +67,21 @@ jobs:
           path: .thirdparty-p4-cache
           key: galnexus-thirdparty-p4-v1-${{ steps.hash.outputs.tp_p4_hash }}
 
+      - name: Setup Host Python 3.12.8 (for Cython & CPython cross-build)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.8'
+
       - name: Install Build Tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          for tool in cmake ninja pkg-config autoconf automake libtool python@3.12; do
-            if ! brew list "$tool" >/dev/null 2>&1; then
+          for tool in cmake ninja pkg-config; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
               HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
             fi
           done
+          python3 --version
           cmake --version
           ninja --version
           pkg-config --version

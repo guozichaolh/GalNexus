@@ -144,20 +144,20 @@ python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" "${WORK_DIR}/src/cpython"
 python3 "${ROOT_DIR}/Scripts/patch-renpy-ios.py" "${WORK_DIR}/src/pygame_sdl2" "${WORK_DIR}/src/renpy"
 
 find_build_python312() {
-  local brew_py=""
-  if command -v brew >/dev/null 2>&1; then
-    local bp
-    bp="$(brew --prefix python@3.12 2>/dev/null || true)"
-    if [[ -n "${bp}" && -x "${bp}/bin/python3.12" ]]; then
-      brew_py="${bp}/bin/python3.12"
-    fi
-  fi
-  for cand in "${brew_py}" "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3)"; do
+  for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
     if [[ -n "${cand}" && -x "${cand}" ]]; then
       echo "${cand}"
       return
     fi
   done
+  if command -v brew >/dev/null 2>&1; then
+    local bp
+    bp="$(brew --prefix python@3.12 2>/dev/null || true)"
+    if [[ -n "${bp}" && -x "${bp}/bin/python3.12" ]]; then
+      echo "${bp}/bin/python3.12"
+      return
+    fi
+  fi
   echo "ERROR: No host python3 binary found" >&2
   exit 1
 }
