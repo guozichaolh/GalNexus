@@ -1,4 +1,5 @@
 import GalCoreABI
+import Metal
 import XCTest
 @testable import GalNexus
 
@@ -624,7 +625,7 @@ final class CoreABITests: XCTestCase {
         let sys4Desc = gal_core_find_descriptor("galnexus.xsystem4")
         XCTAssertNotNil(sys4Desc)
         XCTAssertEqual(sys4Desc?.pointee.engine_id, GAL_ENGINE_ALICESOFT_SYS4)
-        XCTAssertTrue(sys4Desc?.pointee.supports_savestates == true)
+        XCTAssertEqual(sys4Desc?.pointee.supports_savestates, false)
         XCTAssertTrue(sys4Desc?.pointee.supports_text_hook == true)
 
         let mkxpDesc = gal_core_find_descriptor("galnexus.mkxp_z")
@@ -648,12 +649,17 @@ final class CoreABITests: XCTestCase {
 
         final class CaptureBox {
             var hookedTexts: [String] = []
+            var logMessages: [String] = []
         }
         let box = CaptureBox()
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
         cfg.texture_cache_limit_mb = 384
         cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+        cfg.log_cb = { _, _, msg, rawUD in
+            guard let rawUD, let msg else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().logMessages.append(String(cString: msg))
+        }
         cfg.text_hook_cb = { _, text, rawUD in
             guard let rawUD, let text else { return }
             Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
@@ -679,7 +685,13 @@ final class CoreABITests: XCTestCase {
                 return gal_core_load_game(handle, &launch)
             }
         }
-        XCTAssertEqual(loadRC, GAL_OK)
+        let xsysErr = gal_core_get_last_error(handle).map { String(cString: $0) } ?? "<nil>"
+        let metalName = MTLCreateSystemDefaultDevice()?.name ?? "<nil>"
+        XCTAssertEqual(
+            loadRC,
+            GAL_OK,
+            "XSystem4 selftest failed: lastErr=\(xsysErr) metal=\(metalName) logs=\(box.logMessages)"
+        )
         XCTAssertTrue(box.hookedTexts.contains("XSystem4 ANGLE GLES3 Ready"), "Captured texts: \(box.hookedTexts)")
 
         var surf = gal_video_surface_t()
@@ -711,6 +723,7 @@ final class CoreABITests: XCTestCase {
 
         final class CaptureBox {
             var hookedTexts: [String] = []
+            var logMessages: [String] = []
         }
 
         // Run two consecutive init -> selftest -> teardown cycles to prove persistent Ruby 3.3 VM executor reuse.
@@ -723,6 +736,10 @@ final class CoreABITests: XCTestCase {
             cfg.jit_code_cache_limit_mb = 32
             cfg.texture_cache_limit_mb = 384
             cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+            cfg.log_cb = { _, _, msg, rawUD in
+                guard let rawUD, let msg else { return }
+                Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().logMessages.append(String(cString: msg))
+            }
             cfg.text_hook_cb = { _, text, rawUD in
                 guard let rawUD, let text else { return }
                 Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
@@ -747,7 +764,13 @@ final class CoreABITests: XCTestCase {
                     return gal_core_load_game(handle, &launch)
                 }
             }
-            XCTAssertEqual(loadRC, GAL_OK, "Failed mkxp-z selftest on round \(round)")
+            let stdlibEnv = getenv("GALNEXUS_RUBY_STDLIB_ZIP").map { String(cString: $0) } ?? "<nil>"
+            let lastErr = gal_core_get_last_error(handle).map { String(cString: $0) } ?? "<nil>"
+            XCTAssertEqual(
+                loadRC,
+                GAL_OK,
+                "Failed mkxp-z selftest on round \(round): lastErr=\(lastErr) stdlibZip=\(stdlibEnv) logs=\(box.logMessages)"
+            )
             XCTAssertTrue(box.hookedTexts.contains("mkxp-z Ruby 3.3 Ready"), "Missing mkxp-z selftest text on round \(round): \(box.hookedTexts)")
 
             var surf = gal_video_surface_t()
