@@ -100,6 +100,7 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreABI.xcframework",
         "prebuilt/xcframeworks/GalCoreONS.xcframework",
         "prebuilt/xcframeworks/GalCoreVNDS.xcframework",
+        "prebuilt/xcframeworks/GalCoreKiriKiri.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
     ]:
         if prebuilt_ref not in proj_text:
@@ -185,15 +186,17 @@ def check_swift_and_c_rules() -> None:
             if p.name == "gal_jit_probe.c":
                 fail(f"{p}: Probe must never call mmap/MAP_JIT/PROT_EXEC")
 
-    required_phase2 = [
+    required_phase3 = [
         ROOT / "Cores" / "GalCoreONS" / "gal_core_ons.cpp",
         ROOT / "Cores" / "GalCoreVNDS" / "gal_core_vnds.cpp",
+        ROOT / "Cores" / "GalCoreKiriKiri" / "gal_core_kirikiri.cpp",
+        ROOT / "Cores" / "GalCoreKiriKiri" / "gal_krkr_plugins.cpp",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
-    for rp in required_phase2:
+    for rp in required_phase3:
         if not rp.exists():
-            fail(f"Missing required Phase 2 file: {rp}")
+            fail(f"Missing required Phase 3 file: {rp}")
 
 
 def main() -> None:

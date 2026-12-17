@@ -171,6 +171,13 @@ final class EngineDetectorTests: XCTestCase {
         let krkrAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/data.xp3", "lib/arm64-v8a/libkrkr.so"])
         XCTAssertEqual(krkrAPK.engine, .kirikiri2)
         XCTAssertTrue(krkrAPK.isAPKHijack)
+        XCTAssertTrue(krkrAPK.engine.isPlayableInCurrentBuild)
+
+        let krkrSubAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/data/startup.tjs", "lib/arm64-v8a/libtvp.so"])
+        XCTAssertEqual(krkrSubAPK.engine, .kirikiri2)
+        XCTAssertTrue(krkrSubAPK.isAPKHijack)
+        XCTAssertEqual(krkrSubAPK.apkPayloadSubpath, "assets/data")
+        XCTAssertTrue(EngineType.kirikiriZ.isPlayableInCurrentBuild)
 
         let renpyAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/renpy/main.py", "lib/arm64-v8a/librenpython.so"])
         XCTAssertEqual(renpyAPK.engine, .renpy)

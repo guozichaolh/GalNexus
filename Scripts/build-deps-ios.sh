@@ -52,7 +52,7 @@ for item in data["shared_dependencies"]:
         print(item["repo"])
         print(item["ref"])
 
-engine_targets = {"onscripter_yuri", "vnds"}
+engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2"}
 for eng in data["engines"]:
     if eng["id"] in engine_targets:
         print(eng["id"])
@@ -61,15 +61,31 @@ for eng in data["engines"]:
 PY
 }
 
+init_krkr_submodules() {
+  local krkr_dir="${WORK_DIR}/src/krkrsdl2"
+  local subs=("external/krkrz" "external/simde" "external/FAudio")
+  for sub in "${subs[@]}"; do
+    if [[ -n "$(ls -A "${krkr_dir}/${sub}" 2>/dev/null)" ]]; then
+      continue
+    fi
+    echo "==> Initializing krkrsdl2 submodule ${sub}"
+    git -C "${krkr_dir}" submodule update --init --depth 1 "${sub}" 2>/dev/null || \
+      git -C "${krkr_dir}" submodule update --init "${sub}"
+  done
+}
+
 while IFS= read -r dep && IFS= read -r repo && IFS= read -r ref; do
   clone_dep "$dep" "$repo" "$ref"
 done < <(read_manifest_sources)
+
+init_krkr_submodules
 
 echo "==> Applying GalNexus iOS compatibility patches to upstream sources"
 python3 "${ROOT_DIR}/Scripts/patch-sdl2-galnexus.py" "${WORK_DIR}/src/SDL2" "${ROOT_DIR}"
 python3 "${ROOT_DIR}/Scripts/patch-luajit-ios.py" "${WORK_DIR}/src/LuaJIT"
 python3 "${ROOT_DIR}/Scripts/patch-ons-ios.py" "${WORK_DIR}/src/onscripter_yuri"
 python3 "${ROOT_DIR}/Scripts/patch-vndc-ios.py" "${WORK_DIR}/src/vnds"
+python3 "${ROOT_DIR}/Scripts/patch-krkr-ios.py" "${WORK_DIR}/src/krkrsdl2"
 
 merge_static_archives() {
   local out_archive="$1"
@@ -702,7 +718,7 @@ build_slice() {
     -DGAL_COREABI_INCLUDE="${ROOT_DIR}/CoreABI/include"
   )
 
-  echo "==> Building GalCoreABI, GalCoreONS, GalCoreVNDS for ${slice_name}"
+  echo "==> Building GalCoreABI, GalCoreONS, GalCoreVNDS, GalCoreKiriKiri for ${slice_name}"
   cmake -S "${ROOT_DIR}/CoreABI" -B "${bdir}/CoreABI" "${core_cmake[@]}"
   cmake --build "${bdir}/CoreABI" -j "${NCPU}"
   cmake --install "${bdir}/CoreABI"
@@ -715,14 +731,20 @@ build_slice() {
   cmake --build "${bdir}/GalCoreVNDS" -j "${NCPU}"
   cmake --install "${bdir}/GalCoreVNDS"
 
-  echo "==> Localizing internal C++ symbols for GalCoreONS & GalCoreVNDS (${slice_name})"
+  cmake -S "${ROOT_DIR}/Cores/GalCoreKiriKiri" -B "${bdir}/GalCoreKiriKiri" "${core_cmake[@]}" -DKRKR_SRC_DIR="${WORK_DIR}/src/krkrsdl2"
+  cmake --build "${bdir}/GalCoreKiriKiri" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreKiriKiri"
+
+  echo "==> Localizing internal C++ symbols for GalCoreONS, GalCoreVNDS, GalCoreKiriKiri (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/loc_krkr" "_gal_core_kirikiri_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
   check_exported_symbols "${sysroot}/lib/libGalCoreONS.a" "${bdir}/nm_ons.txt" "require_any" "_gal_core_ons_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/nm_vnds.txt" "require_any" "_gal_core_vnds_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/nm_krkr.txt" "require_any" "_gal_core_kirikiri_register"
 }
 
 build_slice "iphoneos" "ios-arm64"
@@ -762,7 +784,12 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreVNDS.a" \
   -output "${XCF_DIR}/GalCoreVNDS.xcframework"
 
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreKiriKiri.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreKiriKiri.a" \
+  -output "${XCF_DIR}/GalCoreKiriKiri.xcframework"
+
 echo "==> Packing prebuilt tarball"
 tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
-echo "Done building Phase 2 iOS dependencies and cores."
+echo "Done building Phase 3 iOS dependencies and cores."

@@ -186,14 +186,27 @@ public enum EngineDetector {
         }
 
         // Tier 1 Smart Hijack: Camp B-E Native VN Engines wrapped inside Android APK
-        if lowerPaths.contains(where: { ($0.hasPrefix("assets/") && $0.hasSuffix(".xp3")) || $0.contains("libkrkr") || $0.contains("libtvp") }) {
+        let hasKrkrAssets = lowerPaths.contains(where: {
+            ($0.hasPrefix("assets/") && $0.hasSuffix(".xp3")) ||
+            $0 == "assets/startup.tjs" ||
+            $0 == "assets/data/startup.tjs" ||
+            $0.hasPrefix("assets/content-data/") ||
+            $0.contains("libkrkr") ||
+            $0.contains("libtvp")
+        })
+        if hasKrkrAssets {
+            let hasSubData = lowerPaths.contains(where: {
+                $0.hasPrefix("assets/data/startup.tjs") ||
+                ($0.hasPrefix("assets/data/") && $0.hasSuffix(".xp3"))
+            })
+            let isZ = lowerPaths.contains(where: { $0.contains("krkrz") })
             return EngineDetectionResult(
-                engine: .kirikiri2,
+                engine: isZ ? .kirikiriZ : .kirikiri2,
                 confidence: 0.97,
-                evidence: ["Tier 1 APK 劫持：检测到 XP3 封包或 Kirikiroid 运行库"],
-                variantHint: "APK 套壳劫持 (KiriKiri)",
+                evidence: ["Tier 1 APK 劫持：检测到 XP3 封包 / startup.tjs 或 Kirikiroid 运行库"],
+                variantHint: hasSubData ? "APK 套壳劫持 (KiriKiri data/)" : "APK 套壳劫持 (KiriKiri)",
                 isAPKHijack: true,
-                apkPayloadSubpath: "assets"
+                apkPayloadSubpath: hasSubData ? "assets/data" : "assets"
             )
         }
         if lowerPaths.contains(where: { $0.hasPrefix("assets/renpy/") || $0.contains("librenpython.so") || ($0.hasPrefix("assets/game/") && $0.hasSuffix(".rpa")) }) {

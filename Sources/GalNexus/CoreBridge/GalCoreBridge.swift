@@ -45,6 +45,7 @@ public final class GalCoreBridge: ObservableObject {
     public func registerBuiltinNativeCores() {
         _ = gal_core_ons_register()
         _ = gal_core_vnds_register()
+        _ = gal_core_kirikiri_register()
     }
 
     public func probeWAMRSandbox() {

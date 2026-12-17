@@ -33,7 +33,7 @@ jobs:
       - name: Compute Dependency Hashes
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_HASH=$(cat deps/deps-manifest.json CoreABI/sdl_driver/* Scripts/patch-sdl2-galnexus.py Scripts/patch-luajit-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_hash=${TP_HASH}" >> "$GITHUB_OUTPUT"
@@ -88,6 +88,7 @@ jobs:
           test -d prebuilt/xcframeworks/GalSharedDeps.xcframework
           test -d prebuilt/xcframeworks/GalCoreONS.xcframework
           test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
+          test -d prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
           test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
           cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
 

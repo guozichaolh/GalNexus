@@ -43,7 +43,7 @@ jobs:
       - name: Compute Dependency Hash
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "Expected DEPS_HASH=${DEPS_HASH}"
 
@@ -69,6 +69,7 @@ jobs:
           test -d prebuilt/xcframeworks/GalSharedDeps.xcframework
           test -d prebuilt/xcframeworks/GalCoreONS.xcframework
           test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
+          test -d prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
 
       - name: Tier 3 - Cold-Start Fallback Build Deps
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
@@ -139,10 +140,10 @@ jobs:
           TIER="${{ github.event.inputs.signing_tier || 'free' }}"
           if [[ "${TIER}" == "paid" ]]; then
             XCODE_CONFIG="Release-HighMemory"
-            IPA_NAME="GalNexus-Phase2-PaidHighMem-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase3-PaidHighMem-unsigned.ipa"
           else
             XCODE_CONFIG="Release"
-            IPA_NAME="GalNexus-Phase2-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase3-unsigned.ipa"
           fi
           APP_BUNDLE="build/DerivedData/Build/Products/${XCODE_CONFIG}-iphoneos/GalNexus.app"
           bash Scripts/package-ipa.sh "${APP_BUNDLE}" "dist/${IPA_NAME}"
@@ -150,7 +151,7 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GalNexus-Phase2-unsigned-ipa
+          name: GalNexus-Phase3-unsigned-ipa
           path: |
             dist/*.ipa
             dist/*.ipa.sha256

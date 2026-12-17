@@ -250,4 +250,102 @@ final class CoreABITests: XCTestCase {
         let alcyItem = AnimeArtworkService.parseArtworkPayload(alcyPayload, provider: .alcy)
         XCTAssertEqual(alcyItem?.imageURL.absoluteString, "https://t.alcy.cc/pic/pc/sample.webp")
     }
+
+    func testPhase3KiriKiriCoreRegistered() {
+        XCTAssertEqual(gal_core_kirikiri_register(), GAL_OK)
+        let desc = gal_core_find_descriptor("galnexus.krkrsdl2")
+        XCTAssertNotNil(desc)
+        XCTAssertEqual(desc?.pointee.engine_id, GAL_ENGINE_KIRIKIRIZ)
+        XCTAssertEqual(desc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_WAMR_FAST_JIT)
+        XCTAssertTrue(desc?.pointee.supports_savestates == true)
+        XCTAssertTrue(desc?.pointee.supports_text_hook == true)
+    }
+
+    func testMultiEngineFiveSwitchZeroLeak() {
+        XCTAssertEqual(gal_core_ons_register(), GAL_OK)
+        XCTAssertEqual(gal_core_vnds_register(), GAL_OK)
+        XCTAssertEqual(gal_core_kirikiri_register(), GAL_OK)
+
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+
+        let sequence = [
+            "galnexus.core.onscripter",
+            "galnexus.core.vnds",
+            "galnexus.krkrsdl2",
+            "galnexus.core.onscripter",
+            "galnexus.krkrsdl2"
+        ]
+        for coreID in sequence {
+            var handle: OpaquePointer?
+            XCTAssertEqual(coreID.withCString { gal_core_init($0, &cfg, &handle) }, GAL_OK)
+            XCTAssertNotNil(handle)
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+        }
+    }
+
+    func testWAMRXP3DecryptBufferTransform() {
+        XCTAssertEqual(gal_wasm_init(false, 32), GAL_OK)
+        defer { gal_wasm_shutdown() }
+
+        // WebAssembly MVP module exporting `memory` and `xp3_decrypt(ptr: i32, len: i32, key: i32)`
+        let xp3Wasm: [UInt8] = [
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x07, 0x01, 0x60, 0x03, 0x7F, 0x7F, 0x7F, 0x00,
+            0x03, 0x02, 0x01, 0x00,
+            0x05, 0x03, 0x01, 0x00, 0x01,
+            0x07, 0x18, 0x02,
+            0x06, 0x6D, 0x65, 0x6D, 0x6F, 0x72, 0x79, 0x02, 0x00,
+            0x0B, 0x78, 0x70, 0x33, 0x5F, 0x64, 0x65, 0x63, 0x72, 0x79, 0x70, 0x74, 0x00, 0x00,
+            0x0A, 0x2F, 0x01, 0x2D, 0x01, 0x01, 0x7F, 0x02, 0x40, 0x03, 0x40,
+            0x20, 0x03, 0x20, 0x01, 0x4F, 0x0D, 0x01,
+            0x20, 0x00, 0x20, 0x03, 0x6A,
+            0x20, 0x00, 0x20, 0x03, 0x6A, 0x2D, 0x00, 0x00,
+            0x20, 0x02, 0x73, 0x3A, 0x00, 0x00,
+            0x20, 0x03, 0x41, 0x01, 0x6A, 0x21, 0x03,
+            0x0C, 0x00, 0x0B, 0x0B, 0x0B
+        ]
+
+        var mod: OpaquePointer?
+        var errBuf = [CChar](repeating: 0, count: 256)
+        let loadRC = xp3Wasm.withUnsafeBytes { rawBuf in
+            errBuf.withUnsafeMutableBufferPointer { errPtr in
+                gal_wasm_load_module(
+                    rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    xp3Wasm.count,
+                    &mod,
+                    errPtr.baseAddress,
+                    errPtr.count
+                )
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK, "WAMR load error: \(String(cString: errBuf))")
+        XCTAssertNotNil(mod)
+        defer { gal_wasm_unload_module(&mod) }
+
+        let original = Array("TJS_XP3_ARCHIVE_PAYLOAD".utf8)
+        var buffer = original
+        let xorKey: UInt32 = 0x5A
+
+        let encRC = buffer.withUnsafeMutableBufferPointer { bufPtr in
+            "xp3_decrypt".withCString { fnPtr in
+                gal_wasm_transform_buffer(mod, fnPtr, bufPtr.baseAddress, UInt32(original.count), xorKey)
+            }
+        }
+        XCTAssertEqual(encRC, GAL_OK)
+        XCTAssertNotEqual(buffer, original)
+
+        let decRC = buffer.withUnsafeMutableBufferPointer { bufPtr in
+            "xp3_decrypt".withCString { fnPtr in
+                gal_wasm_transform_buffer(mod, fnPtr, bufPtr.baseAddress, UInt32(original.count), xorKey)
+            }
+        }
+        XCTAssertEqual(decRC, GAL_OK)
+        XCTAssertEqual(buffer, original)
+    }
 }

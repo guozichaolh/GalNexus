@@ -191,7 +191,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
     }
 
     public var isPlayableInCurrentBuild: Bool {
-        camp == .campA || self == .onscripter || self == .ponscripter || self == .vnds
+        camp == .campA || self == .onscripter || self == .ponscripter || self == .vnds || self == .kirikiri2 || self == .kirikiriZ
     }
 
     public var targetPhaseLabel: String {
@@ -200,7 +200,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         case .campB:
             switch self {
             case .onscripter, .ponscripter, .vnds: return "Phase 2 · 已就绪"
-            case .kirikiri2, .kirikiriZ: return "Phase 3"
+            case .kirikiri2, .kirikiriZ: return "Phase 3 · 已就绪"
             case .renpy: return "Phase 4"
             default: return "Phase 2"
             }

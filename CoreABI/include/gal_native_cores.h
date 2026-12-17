@@ -9,6 +9,7 @@ extern "C" {
 
 GAL_API gal_result_t gal_core_ons_register(void);
 GAL_API gal_result_t gal_core_vnds_register(void);
+GAL_API gal_result_t gal_core_kirikiri_register(void);
 
 #ifdef __cplusplus
 }

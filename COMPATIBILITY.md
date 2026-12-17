@@ -21,7 +21,7 @@
 | --- | --- | --- | --- | --- | --- |
 | **NScripter / ONScripter 全家族** (EN / RU / Jh / Yuri / Ponscripter) | `YuriSizuku/OnscripterYuri` (`c8d053c`) | `GPL-2.0-only` | ✅ Phase 2 已集成 (`GalCoreONS.xcframework`) | NSLua 集成 LuaJIT：无 JIT 自动切换 `LUAJIT_MODE_OFF` 高速 ASM 解释器，有 JIT 动态开 `LUAJIT_MODE_ON` | 基于 GalNexus 虚拟 SDL2 帧缓冲与 `AVAudioEngine` 拉取驱动，支持 Shift-JIS/GBK/UTF-8 自动探测及 FFmpeg `mpegplay/avi` 内嵌视频播放 |
 | **VNDS** | `chaoskagami/vndc` (`5684d3f`) | `MIT` | ✅ Phase 2 已集成 (`GalCoreVNDS.xcframework`) | 不需要 JIT | 已适配无桌面 OpenGL 的纯软件帧缓冲与自定义 CJK 回退字体路径，退出零泄漏 |
-| **KiriKiri2 / KiriKiriZ** | `krkrsdl2/krkrsdl2` | `MIT` | 🗓️ Phase 3（嗅探已就绪；WAMR 与 Metal Alpha Shader 底座已提前落地） | WAMR Fast-JIT（用于 XP3 解密插件） | 将配合 ANGLE/Metal、Alpha 透明视频 Shader 及高频 `.dll` 原生替换 |
+| **KiriKiri2 / KiriKiriZ** | `krkrsdl2/krkrsdl2` (`16a55558a7ef`) + `FAudio` | `MIT` | ✅ Phase 3 已集成 (`GalCoreKiriKiri.xcframework`) | WAMR 可选 Fast-JIT / 解释器切换，外加 `xp3filter.wasm` 与密钥配置 | 支持 XP3 封包插件化解密、FFmpeg 音视频与 Alpha 透明视频（`vomLayer` / `AlphaMovie`）、Ogg Vorbis / MS-ADPCM / WMA 原生解码、内置 `extrans` 转场/`fstat`/`LayerEx`/`JSON`/`addFont` 替换，未实现闭源 `.dll` 优雅降级防闪退 |
 | **Ren'Py 8 (+ 6/7 兼容)** | `renpy/renpy` + `renpy-build` + `cpython` | `MIT` / `PSF-2.0` | 🗓️ Phase 4（嗅探已就绪） | 默认 CPython 解释器；预留 CPython 3.13+ JIT 开关 | 支持单壳动态加载外部 `game/` 目录 |
 
 > **Phase 2 新增公共底座实测状态：** SDL2 `2.32.10` + `SDL2_image` `2.8.12` + `SDL2_ttf` `2.24.0` + `SDL2_mixer` `2.8.2` + 裁剪 LGPL FFmpeg `7.1.6` + WAMR `2.4.6` + LuaJIT `v2.1` + Metal/ASTC/Alpha-Video 渲染器 + `AVAudioEngine` 拉取音频主机 + Tyranor 级 NW.js `fs`/`path` 沙盒垫片均已集成，并在 ACG 新 UI（全界面 >= 14pt 大字 + SFW 二次元 API 壁纸与 iOS 27.3 兼容适配）下完成自动化单测。
@@ -53,9 +53,10 @@
 
 ---
 
-## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 已支持 Web 套壳劫持，Phase 2–6 逐步放开原生引擎）
+## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–3 KiriKiri 原生已激活）
 - ✅ **Web 套壳 APK (Phase 1)：** 自动流式扫描 `.apk` / `.xapk` 内 `assets/www/js/rmmz_core.js` / `rpg_core.js` / `tyrano/` / `game/config.txt`，直接剥离资源交由本地 `WKWebView` 满帧运行，**不启动任何安卓兼容层**。
-- 🗓️ **原生引擎套壳 APK (Phase 2–6)：** 已在嗅探器中精准识别 KiriKiri (`*.xp3` / `libkrkr*.so`)、Ren'Py (`assets/renpy/` / `librenpython.so`)、ONScripter (`0.txt` / `libonscripter*.so`)、Artemis (`*.pfs`)、EasyRPG (`libeasyrpg*.so`)，将随对应阶段引擎落地自动激活 Tier 1 劫持。
+- ✅ **KiriKiri 套壳 APK (Phase 3)：** 导入含有 `assets/*.xp3`、`assets/startup.tjs`、`assets/data/startup.tjs` 或 `libkrkr*.so` / `libtvp*.so` 的安卓 APK 时，自动剥离外层安卓壳直连原生 `GalCoreKiriKiri.xcframework`。
+- 🗓️ **其余原生引擎套壳 APK (Phase 4–6)：** 已在嗅探器中精准识别 Ren'Py (`assets/renpy/` / `librenpython.so`)、ONScripter (`0.txt` / `libonscripter*.so`)、Artemis (`*.pfs`)、EasyRPG (`libeasyrpg*.so`)，将随对应阶段引擎落地自动激活 Tier 1 劫持。
 
 ---
 

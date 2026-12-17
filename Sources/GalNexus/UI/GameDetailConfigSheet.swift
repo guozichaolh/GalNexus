@@ -1,4 +1,23 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private enum XP3RuleModeChoice: String, CaseIterable, Identifiable {
+    case none = "none"
+    case xor = "xor"
+    case hashByte = "hash_byte"
+    case sub = "sub"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "未启用外部密钥规则"
+        case .xor: return "常量 XOR 解密 (xor)"
+        case .hashByte: return "文件哈希 XOR (hash_byte)"
+        case .sub: return "字节减法偏移 (sub)"
+        }
+    }
+}
 
 public struct GameDetailConfigSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -7,12 +26,31 @@ public struct GameDetailConfigSheet: View {
 
     public let gameID: UUID
 
+    @State private var showWasmImporter = false
+    @State private var xp3WasmPresent = false
+    @State private var xp3RuleMode: XP3RuleModeChoice = .none
+    @State private var xp3KeyHex: String = "0x00"
+    @State private var xp3StatusMessage: String?
+
     public init(gameID: UUID) {
         self.gameID = gameID
     }
 
     private var gameIndex: Int? {
         library.games.firstIndex(where: { $0.id == gameID })
+    }
+
+    private var gameSaveDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        return docs.appendingPathComponent("GalNexusSaves/\(gameID.uuidString)", isDirectory: true)
+    }
+
+    private var xp3WasmURL: URL {
+        gameSaveDirectory.appendingPathComponent("xp3filter.wasm")
+    }
+
+    private var xp3JsonURL: URL {
+        gameSaveDirectory.appendingPathComponent("xp3filter.json")
     }
 
     public var body: some View {
@@ -105,6 +143,71 @@ public struct GameDetailConfigSheet: View {
                             Text("JIT 策略覆写").font(AnimeFont.badge)
                         }
 
+                        if game.effectiveEngine == .kirikiri2 || game.effectiveEngine == .kirikiriZ {
+                            Section {
+                                HStack {
+                                    Text("WAMR .wasm 解密插件")
+                                        .font(AnimeFont.body)
+                                    Spacer()
+                                    Text(xp3WasmPresent ? "已挂载 xp3filter.wasm" : "未挂载")
+                                        .font(AnimeFont.badge)
+                                        .foregroundColor(xp3WasmPresent ? AnimeColors.mintEmerald : AnimeColors.textSecondary)
+                                }
+
+                                HStack(spacing: 12) {
+                                    Button("导入 .wasm 插件") {
+                                        showWasmImporter = true
+                                    }
+                                    .font(AnimeFont.bodyBold)
+                                    .foregroundColor(AnimeColors.sakuraPink)
+
+                                    if xp3WasmPresent {
+                                        Spacer()
+                                        Button("移除插件") {
+                                            removeXP3Wasm()
+                                        }
+                                        .font(AnimeFont.bodyBold)
+                                        .foregroundColor(AnimeColors.amberStar)
+                                    }
+                                }
+
+                                Picker("XP3 外部密钥规则", selection: $xp3RuleMode) {
+                                    ForEach(XP3RuleModeChoice.allCases) { mode in
+                                        Text(mode.displayName).tag(mode)
+                                    }
+                                }
+                                .font(AnimeFont.body)
+
+                                if xp3RuleMode != .none {
+                                    HStack {
+                                        Text("密钥十六进制 (Hex)")
+                                            .font(AnimeFont.body)
+                                        Spacer()
+                                        TextField("0x00", text: $xp3KeyHex)
+                                            .font(AnimeFont.mono)
+                                            .multilineTextAlignment(.trailing)
+                                            .autocorrectionDisabled()
+                                            .textInputAutocapitalization(.never)
+                                            .frame(maxWidth: 140)
+                                    }
+                                }
+
+                                Button("保存 XP3 解密配置") {
+                                    saveXP3RuleConfig()
+                                }
+                                .font(AnimeFont.bodyBold)
+                                .foregroundColor(AnimeColors.skyCyan)
+
+                                if let msg = xp3StatusMessage {
+                                    Text(msg)
+                                        .font(AnimeFont.subheadline)
+                                        .foregroundColor(AnimeColors.mintEmerald)
+                                }
+                            } header: {
+                                Text("XP3 解密插件 (WAMR / 密钥)").font(AnimeFont.badge)
+                            }
+                        }
+
                         Section {
                             Toggle("显示虚拟方向键 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad))
                                 .font(AnimeFont.body)
@@ -162,7 +265,85 @@ public struct GameDetailConfigSheet: View {
                         .font(AnimeFont.bodyBold)
                 }
             }
+            .onAppear {
+                loadXP3Config()
+            }
+            .fileImporter(
+                isPresented: $showWasmImporter,
+                allowedContentTypes: [UTType(filenameExtension: "wasm") ?? .data, .data],
+                allowsMultipleSelection: false
+            ) { res in
+                if case let .success(urls) = res, let picked = urls.first {
+                    importXP3Wasm(from: picked)
+                }
+            }
             .preferredColorScheme(.dark)
+        }
+    }
+
+    private func loadXP3Config() {
+        let fm = FileManager.default
+        xp3WasmPresent = fm.fileExists(atPath: xp3WasmURL.path)
+        if let data = try? Data(contentsOf: xp3JsonURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let modeStr = obj["mode"] as? String,
+               let parsed = XP3RuleModeChoice(rawValue: modeStr.lowercased()) {
+                xp3RuleMode = parsed
+            } else {
+                xp3RuleMode = .none
+            }
+            if let keyNum = obj["key"] as? NSNumber {
+                xp3KeyHex = String(format: "0x%X", keyNum.uint32Value)
+            } else if let keyStr = obj["key"] as? String, !keyStr.isEmpty {
+                xp3KeyHex = keyStr
+            }
+        }
+    }
+
+    private func importXP3Wasm(from srcURL: URL) {
+        let accessed = srcURL.startAccessingSecurityScopedResource()
+        defer { if accessed { srcURL.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: gameSaveDirectory, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: xp3WasmURL.path) {
+                try fm.removeItem(at: xp3WasmURL)
+            }
+            try fm.copyItem(at: srcURL, to: xp3WasmURL)
+            xp3WasmPresent = true
+            xp3StatusMessage = "已导入 \(srcURL.lastPathComponent) 至存档目录"
+        } catch {
+            xp3StatusMessage = "导入失败: \(error.localizedDescription)"
+        }
+    }
+
+    private func removeXP3Wasm() {
+        try? FileManager.default.removeItem(at: xp3WasmURL)
+        xp3WasmPresent = false
+        xp3StatusMessage = "已移除 xp3filter.wasm"
+    }
+
+    private func saveXP3RuleConfig() {
+        let fm = FileManager.default
+        if xp3RuleMode == .none {
+            try? fm.removeItem(at: xp3JsonURL)
+            xp3StatusMessage = "已清除外部密钥规则"
+            return
+        }
+        let cleaned = xp3KeyHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = cleaned.hasPrefix("0x") || cleaned.hasPrefix("0X") ? String(cleaned.dropFirst(2)) : cleaned
+        let parsedKey = UInt32(stripped, radix: 16) ?? UInt32(cleaned) ?? 0
+        let payload: [String: Any] = [
+            "mode": xp3RuleMode.rawValue,
+            "key": parsedKey
+        ]
+        do {
+            try fm.createDirectory(at: gameSaveDirectory, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
+            try data.write(to: xp3JsonURL, options: .atomic)
+            xp3StatusMessage = "已保存规则 (\(xp3RuleMode.rawValue), key=0x\(String(parsedKey, radix: 16).uppercased()))"
+        } catch {
+            xp3StatusMessage = "保存失败: \(error.localizedDescription)"
         }
     }
 
