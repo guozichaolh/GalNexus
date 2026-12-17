@@ -241,17 +241,25 @@ def launch_game(config_dict: Dict[str, Any]) -> None:
     if "pygame" not in sys.modules:
         pygame_sdl2.import_as_pygame()
     import renpy  # type: ignore
-    import renpy.config  # type: ignore
     import renpy.bootstrap  # type: ignore
+    import renpy.config  # type: ignore
 
     # Force single-shell external game save isolation inside iOS sandbox
-    def _gal_path_to_saves(gamedir: str, extra: str = "") -> str:
+    def _gal_path_to_saves(gamedir: str, save_directory: Optional[str] = None) -> str:
         return save_dir
+
+    def _gal_predefined_searchpath(commondir: Optional[str]) -> list:
+        paths = [renpy.config.gamedir]
+        if commondir and os.path.isdir(commondir):
+            paths.append(commondir)
+        return paths
 
     renpy.__main__ = sys.modules.get("renpy.__main__", sys.modules[__name__])
     renpy.__main__.path_to_gamedir = lambda base, _name: os.path.join(base, "game")  # type: ignore
     renpy.__main__.path_to_saves = _gal_path_to_saves  # type: ignore
     renpy.__main__.path_to_common = lambda base: os.path.join(renpy_base, "renpy", "common")  # type: ignore
+    renpy.__main__.path_to_logdir = lambda base: cache_dir  # type: ignore
+    renpy.__main__.predefined_searchpath = _gal_predefined_searchpath  # type: ignore
 
     _install_font_and_memory_config(renpy, save_dir, font_dir, tex_limit_mb, custom_font_path=custom_font_path)
 
@@ -278,6 +286,7 @@ def run_selftest(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     if "pygame" not in sys.modules:
         pygame_sdl2.import_as_pygame()
     import renpy  # type: ignore
+    import renpy.bootstrap  # type: ignore
     if not hasattr(renpy, "object"):
         renpy.import_all()
     import renpy.display.swdraw  # type: ignore
