@@ -1273,7 +1273,7 @@ static tjs_error TJS_INTF_METHOD tjs_scripts_get_object_count(
 ) {
     tjs_int count = 0;
     if (numparams >= 1 && param[0]->Type() == tvtObject && param[0]->AsObjectNoAddRef()) {
-        param[0]->AsObjectNoAddRef()->GetCount(&count, nullptr, param[0]->AsObjectNoAddRef());
+        param[0]->AsObjectNoAddRef()->GetCount(&count, nullptr, nullptr, param[0]->AsObjectNoAddRef());
     }
     if (result) *result = count;
     return TJS_S_OK;
@@ -1857,6 +1857,8 @@ void gal_krkr_log_plugin_warning(const ttstr &name, const char *detail) {
 }
 
 /* Hooks referenced by patched VideoOvlImpl.cpp */
+void gal_krkr_video_close(tTJSNI_VideoOverlay *owner);
+
 bool gal_krkr_video_open(
     tTJSNI_VideoOverlay *owner,
     const ttstr &name,
