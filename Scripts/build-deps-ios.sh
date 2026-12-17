@@ -959,11 +959,12 @@ SITE
       CONFIG_SITE="${py_bdir}/config.site" \
       CC="${cc_bin}" \
       CXX="${cxx_bin}" \
+      CPP="${cc_bin} -E -arch arm64 -isysroot ${sdk_path}" \
       AR="${ar_bin}" \
       RANLIB="${ranlib_bin}" \
       READELF="true" \
+      CPPFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -I${sysroot}/include" \
       CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden -fno-common -I${sysroot}/include" \
-      CPPFLAGS="-I${sysroot}/include" \
       LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -L${p4_stage}/lib -L${shim_lib} -L${sysroot}/lib" \
       "${WORK_DIR}/src/cpython/configure" \
         --host=aarch64-apple-darwin \
@@ -975,8 +976,8 @@ SITE
         --with-build-python="${BUILD_PYTHON}" \
         --with-ensurepip=no \
         --with-openssl="${p4_stage}" || {
-          echo "=== CPython config.log tail ===" >&2
-          tail -n 80 "${py_bdir}/config.log" >&2 || true
+          echo "=== CPython config.log errors ===" >&2
+          grep -n -C 4 'error:' "${py_bdir}/config.log" | tail -n 80 >&2 || true
           exit 1
         }
 
