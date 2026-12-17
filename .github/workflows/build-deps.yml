@@ -33,11 +33,13 @@ jobs:
       - name: Compute Dependency Hashes
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_HASH=$(cat deps/deps-manifest.json CoreABI/sdl_driver/* Scripts/patch-sdl2-galnexus.py Scripts/patch-luajit-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          TP_P4_HASH=$(cat deps/deps-manifest.json Scripts/patch-cpython-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_hash=${TP_HASH}" >> "$GITHUB_OUTPUT"
-          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH}"
+          echo "tp_p4_hash=${TP_P4_HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH} TP_P4_HASH=${TP_P4_HASH}"
 
       - name: Restore Precompiled Deps Cache
         id: cache
@@ -54,12 +56,22 @@ jobs:
         with:
           path: .thirdparty-cache
           key: galnexus-thirdparty-v2-${{ steps.hash.outputs.tp_hash }}
+          restore-keys: |
+            galnexus-thirdparty-v2-
+
+      - name: Restore Phase 4 Third-Party Stage Cache
+        id: tp_p4_cache
+        if: steps.cache.outputs.cache-hit != 'true' && (${{ github.event_name != 'workflow_dispatch' || github.event.inputs.force_rebuild != 'true' }})
+        uses: actions/cache/restore@v4
+        with:
+          path: .thirdparty-p4-cache
+          key: galnexus-thirdparty-p4-v1-${{ steps.hash.outputs.tp_p4_hash }}
 
       - name: Install Build Tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          for tool in cmake ninja pkg-config; do
-            if ! command -v "$tool" >/dev/null 2>&1; then
+          for tool in cmake ninja pkg-config autoconf automake libtool python@3.12; do
+            if ! brew list "$tool" >/dev/null 2>&1; then
               HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
             fi
           done
@@ -71,6 +83,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           GAL_THIRDPARTY_CACHE_DIR: ${{ github.workspace }}/.thirdparty-cache
+          GAL_THIRDPARTY_P4_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p4-cache
         run: |
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
@@ -82,6 +95,13 @@ jobs:
           path: .thirdparty-cache
           key: galnexus-thirdparty-v2-${{ steps.hash.outputs.tp_hash }}
 
+      - name: Save Phase 4 Third-Party Stage Cache
+        if: steps.cache.outputs.cache-hit != 'true' && steps.tp_p4_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .thirdparty-p4-cache
+          key: galnexus-thirdparty-p4-v1-${{ steps.hash.outputs.tp_p4_hash }}
+
       - name: Verify XCFramework Outputs
         run: |
           test -d prebuilt/xcframeworks/GalCoreABI.xcframework
@@ -89,6 +109,8 @@ jobs:
           test -d prebuilt/xcframeworks/GalCoreONS.xcframework
           test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
           test -d prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
+          test -d prebuilt/xcframeworks/GalCoreRenPy.xcframework
+          test -f prebuilt/resources/renpy_runtime.zip
           test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
           cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
 

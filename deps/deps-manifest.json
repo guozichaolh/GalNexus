@@ -220,6 +220,26 @@
       "role": "TLS/Crypto runtime for CPython & Ruby"
     },
     {
+      "name": "harfbuzz",
+      "repo": "https://github.com/harfbuzz/harfbuzz.git",
+      "ref": "10.4.0",
+      "ref_type": "tag",
+      "license": "MIT",
+      "phase": 4,
+      "build_system": "cmake",
+      "role": "Complex text shaping engine for Ren'Py text & hbfont"
+    },
+    {
+      "name": "fribidi",
+      "repo": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz",
+      "ref": "v1.0.18",
+      "ref_type": "tarball",
+      "license": "LGPL-2.1-or-later",
+      "phase": 4,
+      "build_system": "configure_make",
+      "role": "Unicode bidirectional text algorithm for Ren'Py"
+    },
+    {
       "name": "icu",
       "repo": "https://github.com/unicode-org/icu.git",
       "ref": "release-79.1",
@@ -363,9 +383,15 @@
       "phase": 4,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/renpy/renpy.git",
-      "ref": "4475a8469a67",
+      "ref": "788ac9dd8b7f09640ee187d06e4c79588444cbff",
       "license": "MIT",
       "companion_repos": [
+        {
+          "name": "pygame_sdl2",
+          "repo": "https://github.com/renpy/pygame_sdl2.git",
+          "ref": "2980284bee61",
+          "license": "LGPL-2.1-or-later AND Zlib"
+        },
         {
           "name": "renpy-build",
           "repo": "https://github.com/renpy/renpy-build.git",
@@ -376,7 +402,7 @@
         {
           "name": "cpython",
           "repo": "https://github.com/python/cpython.git",
-          "ref": "main",
+          "ref": "v3.12.8",
           "license": "PSF-2.0"
         }
       ]

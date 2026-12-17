@@ -170,12 +170,14 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             return
         }
 
+        let entryArg: String? = (game.effectiveEngine == .renpy && game.renpyForcePy2Compat == true) ? "py2" : nil
         let loadRC: gal_result_t = resolvedRoot.path.withCString { cRoot in
             let encStr = game.encodingOverride.rawValue
             return encStr.withCString { cEnc in
-                let fontPtrHelper: (UnsafePointer<CChar>?) -> gal_result_t = { cFont in
+                let fontPtrHelper: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> gal_result_t = { cFont, cEntry in
                     var launch = gal_game_launch_params_t()
                     launch.game_root_path = cRoot
+                    launch.entry_file_path = cEntry
                     launch.encoding_override = cEnc
                     launch.custom_font_path = cFont
                     launch.viewport_width = 1280
@@ -184,9 +186,16 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                     return gal_core_load_game(validHandle, &launch)
                 }
                 if let customFontPath {
-                    return customFontPath.withCString { fontPtrHelper($0) }
+                    return customFontPath.withCString { fPtr in
+                        if let entryArg {
+                            return entryArg.withCString { fontPtrHelper(fPtr, $0) }
+                        }
+                        return fontPtrHelper(fPtr, nil)
+                    }
+                } else if let entryArg {
+                    return entryArg.withCString { fontPtrHelper(nil, $0) }
                 } else {
-                    return fontPtrHelper(nil)
+                    return fontPtrHelper(nil, nil)
                 }
             }
         }

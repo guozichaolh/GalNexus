@@ -7,9 +7,10 @@ WORK_DIR="${ROOT_DIR}/.deps-work"
 PREBUILT_DIR="${ROOT_DIR}/prebuilt"
 XCF_DIR="${PREBUILT_DIR}/xcframeworks"
 TP_CACHE_DIR="${GAL_THIRDPARTY_CACHE_DIR:-}"
+TP_P4_CACHE_DIR="${GAL_THIRDPARTY_P4_CACHE_DIR:-}"
 
 rm -rf "${PREBUILT_DIR}"
-mkdir -p "${WORK_DIR}/src" "${XCF_DIR}"
+mkdir -p "${WORK_DIR}/src" "${XCF_DIR}" "${PREBUILT_DIR}/resources"
 
 NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 HOST_ARCH="$(uname -m)"
@@ -44,21 +45,55 @@ shared_targets = {
     "libpng", "libjpeg-turbo", "libwebp", "FreeType",
     "libogg", "libvorbis", "opus",
     "SDL2", "SDL2_image", "SDL2_ttf", "SDL2_mixer",
-    "LuaJIT", "WAMR", "FFmpeg"
+    "LuaJIT", "WAMR", "FFmpeg",
+    "openssl", "harfbuzz"
 }
 for item in data["shared_dependencies"]:
-    if item["name"] in shared_targets:
+    if item["name"] in shared_targets and item.get("ref_type") != "tarball":
         print(item["name"])
         print(item["repo"])
         print(item["ref"])
 
-engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2"}
+engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2", "renpy"}
 for eng in data["engines"]:
     if eng["id"] in engine_targets:
         print(eng["id"])
         print(eng["upstream_reference"])
         print(eng["ref"])
+        for comp in eng.get("companion_repos", []):
+            if comp.get("name") in {"pygame_sdl2", "cpython"}:
+                print(comp["name"])
+                print(comp["repo"])
+                print(comp["ref"])
 PY
+}
+
+fetch_tarball_dep() {
+  local name="$1"
+  local marker="$2"
+  local dest="${WORK_DIR}/src/${name}"
+  if [[ -f "${dest}/${marker}" ]]; then
+    echo "==> Using existing tarball source for ${name}"
+    return
+  fi
+  local url
+  url="$(python3 - "$MANIFEST" "$name" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in data["shared_dependencies"]:
+    if item["name"] == sys.argv[2]:
+        print(item["repo"])
+        sys.exit(0)
+raise SystemExit(f"Tarball dependency not found: {sys.argv[2]}")
+PY
+)"
+  echo "==> Fetching tarball ${name} (${url})"
+  rm -rf "${dest}"
+  mkdir -p "${dest}"
+  local tmp_tar="${WORK_DIR}/${name}.tar.xz"
+  curl -fsSL -L "${url}" -o "${tmp_tar}"
+  tar -xJf "${tmp_tar}" --strip-components=1 -C "${dest}"
+  rm -f "${tmp_tar}"
 }
 
 init_krkr_submodules() {
@@ -97,6 +132,7 @@ while IFS= read -r dep && IFS= read -r repo && IFS= read -r ref; do
 done < <(read_manifest_sources)
 
 init_krkr_submodules
+fetch_tarball_dep "fribidi" "configure"
 
 echo "==> Applying GalNexus iOS compatibility patches to upstream sources"
 python3 "${ROOT_DIR}/Scripts/patch-sdl2-galnexus.py" "${WORK_DIR}/src/SDL2" "${ROOT_DIR}"
@@ -104,6 +140,71 @@ python3 "${ROOT_DIR}/Scripts/patch-luajit-ios.py" "${WORK_DIR}/src/LuaJIT"
 python3 "${ROOT_DIR}/Scripts/patch-ons-ios.py" "${WORK_DIR}/src/onscripter_yuri"
 python3 "${ROOT_DIR}/Scripts/patch-vndc-ios.py" "${WORK_DIR}/src/vnds"
 python3 "${ROOT_DIR}/Scripts/patch-krkr-ios.py" "${WORK_DIR}/src/krkrsdl2"
+python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" "${WORK_DIR}/src/cpython"
+python3 "${ROOT_DIR}/Scripts/patch-renpy-ios.py" "${WORK_DIR}/src/pygame_sdl2" "${WORK_DIR}/src/renpy"
+
+find_build_python312() {
+  local brew_py=""
+  if command -v brew >/dev/null 2>&1; then
+    local bp
+    bp="$(brew --prefix python@3.12 2>/dev/null || true)"
+    if [[ -n "${bp}" && -x "${bp}/bin/python3.12" ]]; then
+      brew_py="${bp}/bin/python3.12"
+    fi
+  fi
+  for cand in "${brew_py}" "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3)"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then
+      echo "${cand}"
+      return
+    fi
+  done
+  echo "ERROR: No host python3 binary found" >&2
+  exit 1
+}
+
+BUILD_PYTHON="$(find_build_python312)"
+echo "==> Host build Python: ${BUILD_PYTHON} ($("${BUILD_PYTHON}" --version))"
+
+CYTHON_VENV="${WORK_DIR}/venv-cython"
+if [[ ! -x "${CYTHON_VENV}/bin/cython" ]]; then
+  echo "==> Setting up host Cython 3.0.12 venv for Ren'Py & pygame_sdl2 generation"
+  rm -rf "${CYTHON_VENV}"
+  "${BUILD_PYTHON}" -m venv "${CYTHON_VENV}"
+  "${CYTHON_VENV}/bin/pip" install --quiet --upgrade pip
+  "${CYTHON_VENV}/bin/pip" install --quiet "cython==3.0.12" "setuptools<75"
+fi
+
+echo "==> Generating pygame_sdl2 Cython sources & staging headers"
+(
+  cd "${WORK_DIR}/src/pygame_sdl2"
+  PYGAME_SDL2_IOS=1 \
+  PYGAME_SDL2_STATIC=1 \
+  PATH="${CYTHON_VENV}/bin:${PATH}" \
+  "${CYTHON_VENV}/bin/python" setup.py generate
+)
+rm -rf "${WORK_DIR}/renpy-inc"
+mkdir -p "${WORK_DIR}/renpy-inc/pygame_sdl2"
+cp -f "${WORK_DIR}/src/pygame_sdl2/src/pygame_sdl2/pygame_sdl2.h" "${WORK_DIR}/renpy-inc/pygame_sdl2/"
+cp -f "${WORK_DIR}/src/pygame_sdl2/gen3-static/"*_api.h "${WORK_DIR}/renpy-inc/pygame_sdl2/"
+
+echo "==> Generating Ren'Py 8 styles & Cython C sources"
+(
+  cd "${WORK_DIR}/src/renpy"
+  RENPY_STATIC=1 \
+  RENPY_CYTHON="${CYTHON_VENV}/bin/cython" \
+  PATH="${CYTHON_VENV}/bin:${PATH}" \
+  "${CYTHON_VENV}/bin/python" setup.py generate
+  "${CYTHON_VENV}/bin/python" -m renpy.versions || true
+)
+if [[ ! -f "${WORK_DIR}/src/renpy/renpy/vc_version.py" ]]; then
+  cat > "${WORK_DIR}/src/renpy/renpy/vc_version.py" <<'PY'
+branch = 'main'
+nightly = False
+official = False
+version = '8.4.0.25050000'
+version_name = 'GalNexus-RenPy'
+PY
+fi
 
 merge_static_archives() {
   local out_archive="$1"
@@ -708,6 +809,237 @@ PY
   fi
 }
 
+build_phase4_thirdparty_for_slice() {
+  local sdk="$1"
+  local slice_name="$2"
+  local sysroot="$3"
+  local bdir="$4"
+  local p4_stage="${bdir}/p4_stage"
+
+  if [[ -n "${TP_P4_CACHE_DIR}" \
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" \
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libssl.a" \
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libcrypto.a" \
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libharfbuzz.a" \
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]]; then
+    echo "========================================"
+    echo "Restoring cached Phase 4 sysroot for ${slice_name}"
+    echo "========================================"
+    cp -R "${TP_P4_CACHE_DIR}/${slice_name}/lib/." "${sysroot}/lib/"
+    cp -R "${TP_P4_CACHE_DIR}/${slice_name}/include/." "${sysroot}/include/"
+  else
+    local sdk_path cc_bin cxx_bin ar_bin ranlib_bin min_flag
+    sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
+    cc_bin="$(xcrun --sdk "${sdk}" --find clang)"
+    cxx_bin="$(xcrun --sdk "${sdk}" --find clang++)"
+    ar_bin="$(xcrun --sdk "${sdk}" --find ar)"
+    ranlib_bin="$(xcrun --sdk "${sdk}" --find ranlib)"
+    if [[ "${sdk}" == "iphonesimulator" ]]; then
+      min_flag="-mios-simulator-version-min=16.0"
+    else
+      min_flag="-miphoneos-version-min=16.0"
+    fi
+
+    rm -rf "${p4_stage}"
+    mkdir -p "${p4_stage}/lib" "${p4_stage}/include"
+
+    # Provide shim archive names pointing to libGalSharedDeps.a when base cache restored only merged archive.
+    local shim_lib="${bdir}/p4_shim_lib"
+    mkdir -p "${shim_lib}"
+    for base_a in libz.a liblzma.a libfreetype.a libpng16.a; do
+      if [[ -f "${sysroot}/lib/${base_a}" ]]; then
+        cp -f "${sysroot}/lib/${base_a}" "${shim_lib}/${base_a}"
+      else
+        ln -sf "${sysroot}/lib/libGalSharedDeps.a" "${shim_lib}/${base_a}"
+      fi
+    done
+
+    echo "========================================"
+    echo "Building Phase 4 Deps (OpenSSL, HarfBuzz, FriBidi, CPython 3.12) for ${slice_name}"
+    echo "========================================"
+
+    # 1. OpenSSL 3.5.10
+    local ssl_bdir="${bdir}/openssl"
+    rm -rf "${ssl_bdir}"
+    cp -R "${WORK_DIR}/src/openssl" "${ssl_bdir}"
+    (
+      cd "${ssl_bdir}"
+      AR="${ar_bin}" \
+      RANLIB="${ranlib_bin}" \
+      CC="${cc_bin}" \
+      CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden -fno-common" \
+      ./Configure cc no-shared no-asm no-engine no-apps no-tests threads -lpthread --libdir=lib --prefix="${p4_stage}"
+      make -j "${NCPU}" build_libs
+      make install_dev
+    )
+    if [[ ! -f "${p4_stage}/lib/libssl.a" && -f "${p4_stage}/lib64/libssl.a" ]]; then
+      cp -f "${p4_stage}/lib64/"*.a "${p4_stage}/lib/"
+    fi
+
+    # 2. HarfBuzz 10.4.0
+    cmake -S "${WORK_DIR}/src/harfbuzz" -B "${bdir}/harfbuzz" \
+      -G Ninja \
+      -DCMAKE_SYSTEM_NAME=iOS \
+      -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+      -DCMAKE_OSX_SYSROOT="${sdk}" \
+      -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_VISIBILITY_PRESET=hidden \
+      -DCMAKE_CXX_VISIBILITY_PRESET=hidden \
+      -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
+      -DCMAKE_C_FLAGS="-fno-common" \
+      -DCMAKE_INSTALL_PREFIX="${p4_stage}" \
+      -DCMAKE_FIND_ROOT_PATH="${sysroot}" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DBUILD_FRAMEWORK=OFF \
+      -DHB_HAVE_FREETYPE=ON \
+      -DHB_HAVE_CORETEXT=OFF \
+      -DHB_HAVE_CAIRO=OFF \
+      -DHB_HAVE_GRAPHITE2=OFF \
+      -DHB_HAVE_GLIB=OFF \
+      -DHB_HAVE_GOBJECT=OFF \
+      -DHB_HAVE_ICU=OFF \
+      -DHB_HAVE_INTROSPECTION=OFF \
+      -DHB_BUILD_UTILS=OFF \
+      -DHB_BUILD_SUBSET=OFF \
+      -DFREETYPE_LIBRARY="${shim_lib}/libfreetype.a" \
+      -DFREETYPE_INCLUDE_DIRS="${sysroot}/include/freetype2"
+    cmake --build "${bdir}/harfbuzz" -j "${NCPU}"
+    cmake --install "${bdir}/harfbuzz"
+
+    # 3. FriBidi 1.0.18
+    local fribidi_bdir="${bdir}/fribidi"
+    mkdir -p "${fribidi_bdir}"
+    (
+      cd "${fribidi_bdir}"
+      CC_FOR_BUILD="xcrun --sdk macosx clang -arch ${HOST_ARCH}" \
+      CC="${cc_bin}" \
+      AR="${ar_bin}" \
+      RANLIB="${ranlib_bin}" \
+      CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden -fno-common" \
+      LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+      "${WORK_DIR}/src/fribidi/configure" \
+        --host=aarch64-apple-darwin \
+        --build="${HOST_ARCH}-apple-darwin" \
+        --prefix="${p4_stage}" \
+        --enable-static \
+        --disable-shared \
+        --disable-docs
+      make -j "${NCPU}" -C lib
+      make -C lib install
+      mkdir -p "${p4_stage}/include/fribidi"
+      cp -f "${WORK_DIR}/src/fribidi/lib/"*.h "${p4_stage}/include/fribidi/"
+      if [[ -f "${fribidi_bdir}/lib/fribidi-config.h" ]]; then
+        cp -f "${fribidi_bdir}/lib/fribidi-config.h" "${p4_stage}/include/fribidi/"
+      fi
+    )
+
+    # 4. CPython 3.12.8 static cross-compile
+    cp -R "${p4_stage}/lib/." "${sysroot}/lib/"
+    cp -R "${p4_stage}/include/." "${sysroot}/include/"
+
+    local py_bdir="${bdir}/cpython"
+    mkdir -p "${py_bdir}"
+    cat > "${py_bdir}/config.site" <<'SITE'
+ac_cv_file__dev_ptmx=no
+ac_cv_file__dev_ptc=no
+ac_cv_little_endian_double=yes
+ac_cv_func_getentropy=no
+ac_cv_have_long_long_format=yes
+ac_cv_func_clock_settime=no
+ac_cv_func_dup3=no
+ac_cv_func_pipe2=no
+SITE
+    (
+      cd "${py_bdir}"
+      CONFIG_SITE="${py_bdir}/config.site" \
+      CC="${cc_bin}" \
+      CXX="${cxx_bin}" \
+      AR="${ar_bin}" \
+      RANLIB="${ranlib_bin}" \
+      READELF="true" \
+      CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden -fno-common -I${sysroot}/include" \
+      CPPFLAGS="-I${sysroot}/include" \
+      LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -L${p4_stage}/lib -L${shim_lib} -L${sysroot}/lib" \
+      "${WORK_DIR}/src/cpython/configure" \
+        --host=aarch64-apple-darwin \
+        --build="${HOST_ARCH}-apple-darwin" \
+        --prefix="${p4_stage}" \
+        --disable-toolbox-glue \
+        --enable-ipv6 \
+        --with-build-python="${BUILD_PYTHON}" \
+        --with-ensurepip=no \
+        --with-openssl="${p4_stage}"
+
+      python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" --write-setup "${py_bdir}" "${sysroot}"
+      # Point _lzma and zlib -L lookup toward shim_lib if cached libGalSharedDeps-only sysroot is used.
+      python3 - "${py_bdir}/Modules/Setup.local" "${shim_lib}" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+shim = sys.argv[2]
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace("_lzmamodule.c -llzma", f"-L{shim} _lzmamodule.c -llzma")
+txt = txt.replace("zlibmodule.c -lz", f"-L{shim} zlibmodule.c -lz")
+p.write_text(txt, encoding="utf-8")
+PY
+      make Makefile
+      make -j "${NCPU}" libpython3.12.a
+      mkdir -p "${p4_stage}/include/python3.12" "${p4_stage}/lib"
+      cp -f "${py_bdir}/libpython3.12.a" "${p4_stage}/lib/"
+      cp -R "${WORK_DIR}/src/cpython/Include/." "${p4_stage}/include/python3.12/"
+      cp -f "${py_bdir}/pyconfig.h" "${p4_stage}/include/python3.12/pyconfig.h"
+      find "${py_bdir}" -maxdepth 4 -name '_sysconfigdata_*.py' -exec cp -f {} "${p4_stage}/lib/" \;
+    )
+
+    echo "==> Verifying Phase 4 Mach-O target platforms (${slice_name})"
+    python3 - "${sdk}" \
+      "${p4_stage}/lib/libssl.a" \
+      "${p4_stage}/lib/libcrypto.a" \
+      "${p4_stage}/lib/libharfbuzz.a" \
+      "${p4_stage}/lib/libfribidi.a" \
+      "${p4_stage}/lib/libpython3.12.a" <<'PY'
+import re, subprocess, sys
+sdk = sys.argv[1]
+allowed = {"2", "IOS"} if sdk == "iphoneos" else {"7", "IOSSIMULATOR"}
+for lib in sys.argv[2:]:
+    out = subprocess.check_output(["xcrun", "otool", "-l", lib], text=True, errors="replace")
+    found = set(re.findall(r"^\s*platform\s+(\S+)", out, flags=re.M))
+    bad = found - allowed
+    if bad:
+        print(f"ERROR: Phase 4 archive {lib} has wrong Mach-O platform(s) {sorted(bad)} for sdk={sdk}", file=sys.stderr)
+        sys.exit(1)
+print(f"Phase 4 platform audit PASSED for {len(sys.argv)-2} archives ({sdk}).")
+PY
+
+    cp -R "${p4_stage}/lib/." "${sysroot}/lib/"
+    cp -R "${p4_stage}/include/." "${sysroot}/include/"
+
+    if [[ -n "${TP_P4_CACHE_DIR}" ]]; then
+      echo "==> Storing Phase 4 third-party cache snapshot for ${slice_name}"
+      rm -rf "${TP_P4_CACHE_DIR}/${slice_name}"
+      mkdir -p "${TP_P4_CACHE_DIR}/${slice_name}/lib" "${TP_P4_CACHE_DIR}/${slice_name}/include"
+      cp -f "${p4_stage}/lib/libssl.a" "${p4_stage}/lib/libcrypto.a" \
+            "${p4_stage}/lib/libharfbuzz.a" "${p4_stage}/lib/libfribidi.a" \
+            "${p4_stage}/lib/libpython3.12.a" "${TP_P4_CACHE_DIR}/${slice_name}/lib/"
+      cp -f "${p4_stage}/lib/_sysconfigdata_"*.py "${TP_P4_CACHE_DIR}/${slice_name}/lib/" 2>/dev/null || true
+      cp -R "${p4_stage}/include/openssl" "${p4_stage}/include/harfbuzz" \
+            "${p4_stage}/include/fribidi" "${p4_stage}/include/python3.12" \
+            "${TP_P4_CACHE_DIR}/${slice_name}/include/"
+    fi
+  fi
+
+  echo "==> Merging OpenSSL, HarfBuzz, and FriBidi into libGalSharedDeps.a (${slice_name})"
+  merge_static_archives "${sysroot}/lib/libGalSharedDeps.a.phase4" "${bdir}/merge_p4_shared" \
+    "${sysroot}/lib/libGalSharedDeps.a" \
+    "${sysroot}/lib/libssl.a" \
+    "${sysroot}/lib/libcrypto.a" \
+    "${sysroot}/lib/libharfbuzz.a" \
+    "${sysroot}/lib/libfribidi.a"
+  mv -f "${sysroot}/lib/libGalSharedDeps.a.phase4" "${sysroot}/lib/libGalSharedDeps.a"
+}
+
 build_slice() {
   local sdk="$1"
   local slice_name="$2"
@@ -718,6 +1050,7 @@ build_slice() {
   mkdir -p "${sysroot}/lib" "${sysroot}/include" "${bdir}"
 
   build_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
+  build_phase4_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
 
   local core_cmake=(
     -G Ninja
@@ -737,7 +1070,7 @@ build_slice() {
     -DGAL_COREABI_INCLUDE="${ROOT_DIR}/CoreABI/include"
   )
 
-  echo "==> Building GalCoreABI, GalCoreONS, GalCoreVNDS, GalCoreKiriKiri for ${slice_name}"
+  echo "==> Building GalCoreABI, GalCoreONS, GalCoreVNDS, GalCoreKiriKiri, GalCoreRenPy for ${slice_name}"
   cmake -S "${ROOT_DIR}/CoreABI" -B "${bdir}/CoreABI" "${core_cmake[@]}"
   cmake --build "${bdir}/CoreABI" -j "${NCPU}"
   cmake --install "${bdir}/CoreABI"
@@ -754,16 +1087,33 @@ build_slice() {
   cmake --build "${bdir}/GalCoreKiriKiri" -j "${NCPU}"
   cmake --install "${bdir}/GalCoreKiriKiri"
 
-  echo "==> Localizing internal C++ symbols for GalCoreONS, GalCoreVNDS, GalCoreKiriKiri (${slice_name})"
+  cmake -S "${ROOT_DIR}/Cores/GalCoreRenPy" -B "${bdir}/GalCoreRenPy" "${core_cmake[@]}" \
+    -DPYGAME_SDL2_SRC_DIR="${WORK_DIR}/src/pygame_sdl2" \
+    -DPYGAME_SDL2_GEN_DIR="${WORK_DIR}/src/pygame_sdl2/gen3-static" \
+    -DRENPY_SRC_DIR="${WORK_DIR}/src/renpy" \
+    -DRENPY_GEN_DIR="${WORK_DIR}/src/renpy/tmp/gen3-static" \
+    -DRENPY_INC_DIR="${WORK_DIR}/renpy-inc"
+  cmake --build "${bdir}/GalCoreRenPy" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreRenPy"
+
+  echo "==> Merging libpython3.12.a into libGalCoreRenPy.a (${slice_name})"
+  merge_static_archives "${sysroot}/lib/libGalCoreRenPy.a.merged" "${bdir}/merge_renpy" \
+    "${sysroot}/lib/libGalCoreRenPy.a" \
+    "${sysroot}/lib/libpython3.12.a"
+  mv -f "${sysroot}/lib/libGalCoreRenPy.a.merged" "${sysroot}/lib/libGalCoreRenPy.a"
+
+  echo "==> Localizing internal C++ symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/loc_krkr" "_gal_core_kirikiri_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreRenPy.a" "${bdir}/loc_renpy" "_gal_core_renpy_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
   check_exported_symbols "${sysroot}/lib/libGalCoreONS.a" "${bdir}/nm_ons.txt" "require_any" "_gal_core_ons_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/nm_vnds.txt" "require_any" "_gal_core_vnds_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/nm_krkr.txt" "require_any" "_gal_core_kirikiri_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreRenPy.a" "${bdir}/nm_renpy.txt" "require_any" "_gal_core_renpy_register"
 }
 
 build_slice "iphoneos" "ios-arm64"
@@ -808,7 +1158,70 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreKiriKiri.a" \
   -output "${XCF_DIR}/GalCoreKiriKiri.xcframework"
 
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreRenPy.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreRenPy.a" \
+  -output "${XCF_DIR}/GalCoreRenPy.xcframework"
+
+echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pygame_sdl2 + Ren'Py 8 + bootstrap)"
+python3 - "${WORK_DIR}/src/cpython/Lib" \
+           "${WORK_DIR}/src/pygame_sdl2/src/pygame_sdl2" \
+           "${WORK_DIR}/src/renpy/renpy" \
+           "${ROOT_DIR}/Cores/GalCoreRenPy/gal_renpy_bootstrap.py" \
+           "${ROOT_DIR}/Cores/GalCoreRenPy/gal_renpy_py2compat.py" \
+           "${PREBUILT_DIR}/sysroot/ios-arm64/lib" \
+           "${PREBUILT_DIR}/resources/renpy_runtime.zip" <<'PY'
+import pathlib, sys, zipfile
+
+py_lib = pathlib.Path(sys.argv[1])
+pg_dir = pathlib.Path(sys.argv[2])
+rp_dir = pathlib.Path(sys.argv[3])
+boot_py = pathlib.Path(sys.argv[4])
+py2_py = pathlib.Path(sys.argv[5])
+ios_lib = pathlib.Path(sys.argv[6])
+out_zip = pathlib.Path(sys.argv[7])
+out_zip.parent.mkdir(parents=True, exist_ok=True)
+
+skip_lib_dirs = {
+    "test", "__pycache__", "idlelib", "tkinter", "turtledemo",
+    "ensurepip", "venv", "unittest", "pydoc_data", "lib2to3"
+}
+
+with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    for p in py_lib.rglob("*"):
+        if p.is_dir():
+            continue
+        rel = p.relative_to(py_lib)
+        if rel.parts[0] in skip_lib_dirs or "__pycache__" in rel.parts:
+            continue
+        if p.suffix in (".pyc", ".pyo", ".exe", ".dll", ".whl", ".a"):
+            continue
+        zf.write(p, rel.as_posix())
+
+    for sc in ios_lib.glob("_sysconfigdata_*.py"):
+        zf.write(sc, sc.name)
+
+    for p in pg_dir.rglob("*"):
+        if p.is_dir() or "__pycache__" in p.parts:
+            continue
+        if p.suffix not in (".py", ".ttf", ".txt"):
+            continue
+        zf.write(p, (pathlib.Path("pygame_sdl2") / p.relative_to(pg_dir)).as_posix())
+
+    for p in rp_dir.rglob("*"):
+        if p.is_dir() or "__pycache__" in p.parts:
+            continue
+        if p.suffix in (".pyx", ".pxd", ".c", ".cc", ".cpp", ".h", ".pyc", ".pyo"):
+            continue
+        zf.write(p, (pathlib.Path("renpy") / p.relative_to(rp_dir)).as_posix())
+
+    zf.write(boot_py, "gal_renpy_bootstrap.py")
+    zf.write(py2_py, "gal_renpy_py2compat.py")
+
+print(f"Packed renpy_runtime.zip ({out_zip.stat().st_size / (1024*1024):.2f} MB)")
+PY
+
 echo "==> Packing prebuilt tarball"
-tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks
+tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks resources
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
 echo "Done building Phase 3 iOS dependencies and cores."

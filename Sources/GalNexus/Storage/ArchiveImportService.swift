@@ -166,6 +166,9 @@ public final class ArchiveImportService: ObservableObject {
                     if fm.fileExists(atPath: payloadURL.path) {
                         try fm.moveItem(at: payloadURL, to: finalURL)
                         try? fm.removeItem(at: stageURL)
+                        if apk.engine == .renpy {
+                            Self.normalizeRenPyRaptDirectoryIfNeeded(at: finalURL, fm: fm)
+                        }
                         return
                     }
                 }
@@ -182,6 +185,7 @@ public final class ArchiveImportService: ObservableObject {
                 } else {
                     try fm.moveItem(at: stageURL, to: finalURL)
                 }
+                Self.normalizeRenPyRaptDirectoryIfNeeded(at: finalURL, fm: fm)
             }.value
 
             var detection = EngineDetector.detect(at: finalURL)
@@ -198,5 +202,44 @@ public final class ArchiveImportService: ObservableObject {
             lastError = error.localizedDescription
             throw error
         }
+    }
+
+    nonisolated private static func normalizeRenPyRaptDirectoryIfNeeded(at rootURL: URL, fm: FileManager) {
+        let gameURL = rootURL.appendingPathComponent("game", isDirectory: true)
+        let xGameURL = rootURL.appendingPathComponent("x-game", isDirectory: true)
+        guard !fm.fileExists(atPath: gameURL.path), fm.fileExists(atPath: xGameURL.path) else {
+            return
+        }
+
+        func stripXPrefix(_ name: String) -> String {
+            name.hasPrefix("x-") ? String(name.dropFirst(2)) : name
+        }
+
+        func moveStrippingPrefix(from srcDir: URL, to dstDir: URL) {
+            try? fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+            guard let items = try? fm.contentsOfDirectory(
+                at: srcDir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return
+            }
+            for item in items {
+                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                let cleanName = stripXPrefix(item.lastPathComponent)
+                let dest = dstDir.appendingPathComponent(cleanName, isDirectory: isDir)
+                if isDir {
+                    moveStrippingPrefix(from: item, to: dest)
+                } else {
+                    try? fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+                    if !fm.fileExists(atPath: dest.path) {
+                        try? fm.moveItem(at: item, to: dest)
+                    }
+                }
+            }
+        }
+
+        moveStrippingPrefix(from: xGameURL, to: gameURL)
+        try? fm.removeItem(at: xGameURL)
     }
 }

@@ -101,7 +101,9 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreONS.xcframework",
         "prebuilt/xcframeworks/GalCoreVNDS.xcframework",
         "prebuilt/xcframeworks/GalCoreKiriKiri.xcframework",
+        "prebuilt/xcframeworks/GalCoreRenPy.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
+        "prebuilt/resources/renpy_runtime.zip",
     ]:
         if prebuilt_ref not in proj_text:
             fail(f"project.yml missing prebuilt framework reference: {prebuilt_ref}")
@@ -186,17 +188,27 @@ def check_swift_and_c_rules() -> None:
             if p.name == "gal_jit_probe.c":
                 fail(f"{p}: Probe must never call mmap/MAP_JIT/PROT_EXEC")
 
-    required_phase3 = [
+    required_phase4 = [
         ROOT / "Cores" / "GalCoreONS" / "gal_core_ons.cpp",
         ROOT / "Cores" / "GalCoreVNDS" / "gal_core_vnds.cpp",
         ROOT / "Cores" / "GalCoreKiriKiri" / "gal_core_kirikiri.cpp",
         ROOT / "Cores" / "GalCoreKiriKiri" / "gal_krkr_plugins.cpp",
+        ROOT / "Cores" / "GalCoreRenPy" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreRenPy" / "gal_core_renpy.cpp",
+        ROOT / "Cores" / "GalCoreRenPy" / "gal_renpy_bootstrap.py",
+        ROOT / "Cores" / "GalCoreRenPy" / "gal_renpy_py2compat.py",
+        ROOT / "Scripts" / "patch-cpython-ios.py",
+        ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
-    for rp in required_phase3:
+    for rp in required_phase4:
         if not rp.exists():
-            fail(f"Missing required Phase 3 file: {rp}")
+            fail(f"Missing required Phase 4 file: {rp}")
+
+    native_hdr = (ROOT / "CoreABI" / "include" / "gal_native_cores.h").read_text(encoding="utf-8")
+    if "gal_core_renpy_register" not in native_hdr:
+        fail("CoreABI/include/gal_native_cores.h missing gal_core_renpy_register")
 
 
 def main() -> None:

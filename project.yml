@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "4"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -31,6 +31,8 @@ targets:
       - path: Resources/Assets.xcassets
       - path: Resources/WebBridge/galnexus_web_bridge.js
         buildPhase: resources
+      - path: prebuilt/resources/renpy_runtime.zip
+        buildPhase: resources
     info:
       path: Sources/GalNexus/Info.plist
     dependencies:
@@ -41,6 +43,8 @@ targets:
       - framework: prebuilt/xcframeworks/GalCoreVNDS.xcframework
         embed: false
       - framework: prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreRenPy.xcframework
         embed: false
       - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
         embed: false

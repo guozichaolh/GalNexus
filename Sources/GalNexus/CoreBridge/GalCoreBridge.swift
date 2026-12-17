@@ -43,9 +43,19 @@ public final class GalCoreBridge: ObservableObject {
     }
 
     public func registerBuiltinNativeCores() {
+        if getenv("GALNEXUS_RENPY_RUNTIME_ZIP") == nil {
+            let candidates: [Bundle] = [Bundle.main, Bundle(for: GalCoreBridge.self)]
+            for bundle in candidates {
+                if let zipURL = bundle.url(forResource: "renpy_runtime", withExtension: "zip") {
+                    setenv("GALNEXUS_RENPY_RUNTIME_ZIP", zipURL.path, 0)
+                    break
+                }
+            }
+        }
         _ = gal_core_ons_register()
         _ = gal_core_vnds_register()
         _ = gal_core_kirikiri_register()
+        _ = gal_core_renpy_register()
     }
 
     public func probeWAMRSandbox() {

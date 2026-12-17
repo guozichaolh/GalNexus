@@ -209,12 +209,19 @@ public enum EngineDetector {
                 apkPayloadSubpath: hasSubData ? "assets/data" : "assets"
             )
         }
-        if lowerPaths.contains(where: { $0.hasPrefix("assets/renpy/") || $0.contains("librenpython.so") || ($0.hasPrefix("assets/game/") && $0.hasSuffix(".rpa")) }) {
+        if lowerPaths.contains(where: {
+            $0.hasPrefix("assets/renpy/") ||
+            $0.hasPrefix("assets/x-game/") ||
+            $0.hasPrefix("assets/x-renpy/") ||
+            $0.contains("librenpython.so") ||
+            ($0.hasPrefix("assets/game/") && ($0.hasSuffix(".rpa") || $0.hasSuffix(".rpyc") || $0.hasSuffix(".rpy")))
+        }) {
+            let isRaptX = lowerPaths.contains(where: { $0.hasPrefix("assets/x-game/") || $0.hasPrefix("assets/x-renpy/") })
             return EngineDetectionResult(
                 engine: .renpy,
-                confidence: 0.97,
-                evidence: ["Tier 1 APK 劫持：检测到 Ren'Py 资源或 librenpython.so"],
-                variantHint: "APK 套壳劫持 (Ren'Py)",
+                confidence: 0.98,
+                evidence: ["Tier 1 APK 劫持：检测到 Ren'Py 资源 / RAPT x-game 或 librenpython.so"],
+                variantHint: isRaptX ? "APK 套壳劫持 (Ren'Py RAPT)" : "APK 套壳劫持 (Ren'Py)",
                 isAPKHijack: true,
                 apkPayloadSubpath: "assets"
             )

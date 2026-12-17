@@ -182,6 +182,12 @@ final class EngineDetectorTests: XCTestCase {
         let renpyAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/renpy/main.py", "lib/arm64-v8a/librenpython.so"])
         XCTAssertEqual(renpyAPK.engine, .renpy)
         XCTAssertTrue(renpyAPK.isAPKHijack)
+        XCTAssertTrue(renpyAPK.engine.isPlayableInCurrentBuild)
+
+        let renpyRaptAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/x-game/x-script.rpyc"])
+        XCTAssertEqual(renpyRaptAPK.engine, .renpy)
+        XCTAssertTrue(renpyRaptAPK.isAPKHijack)
+        XCTAssertEqual(renpyRaptAPK.apkPayloadSubpath, "assets")
 
         let onsAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/0.txt", "lib/armeabi-v7a/libonscripter.so"])
         XCTAssertEqual(onsAPK.engine, .onscripter)

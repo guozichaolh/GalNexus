@@ -265,6 +265,7 @@ final class CoreABITests: XCTestCase {
         XCTAssertEqual(gal_core_ons_register(), GAL_OK)
         XCTAssertEqual(gal_core_vnds_register(), GAL_OK)
         XCTAssertEqual(gal_core_kirikiri_register(), GAL_OK)
+        XCTAssertEqual(gal_core_renpy_register(), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
@@ -277,7 +278,7 @@ final class CoreABITests: XCTestCase {
             "galnexus.core.onscripter",
             "galnexus.core.vnds",
             "galnexus.krkrsdl2",
-            "galnexus.core.onscripter",
+            "galnexus.renpy",
             "galnexus.krkrsdl2"
         ]
         for coreID in sequence {
@@ -347,5 +348,109 @@ final class CoreABITests: XCTestCase {
         }
         XCTAssertEqual(decRC, GAL_OK)
         XCTAssertEqual(buffer, original)
+    }
+
+    func testPhase4RenPyCoreRegistered() {
+        XCTAssertEqual(gal_core_renpy_register(), GAL_OK)
+        let desc = gal_core_find_descriptor("galnexus.renpy")
+        XCTAssertNotNil(desc)
+        XCTAssertEqual(desc?.pointee.engine_id, GAL_ENGINE_RENPY)
+        XCTAssertEqual(desc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_CPYTHON_JIT)
+        XCTAssertTrue(desc?.pointee.supports_savestates == true)
+        XCTAssertTrue(desc?.pointee.supports_text_hook == true)
+    }
+
+    func testRenPyEmbeddedPythonPy2CompatAndHighResMemoryPressure() throws {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalRenPyTest-\(UUID().uuidString)", isDirectory: true)
+        let gameDir = workDir.appendingPathComponent("LegacyGame", isDirectory: true)
+        let subGameDir = gameDir.appendingPathComponent("game", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: subGameDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let py2Script = """
+        init python:
+            print "legacy py2 banner"
+            for i in xrange(3):
+                m = {"sub": {"k": i}}
+                has_k = m.sub.has_key("k") if hasattr(m, "sub") else m.has_key("sub")
+        label start:
+            "Hello Ren'Py"
+        """
+        try py2Script.write(to: subGameDir.appendingPathComponent("script.rpy"), atomically: true, encoding: .utf8)
+        try "7.6.3".write(to: subGameDir.appendingPathComponent("script_version.txt"), atomically: true, encoding: .utf8)
+
+        _ = GalCoreBridge.self
+        let candidates: [Bundle] = [Bundle.main, Bundle(for: GalCoreBridge.self)]
+        for bundle in candidates {
+            if let zipURL = bundle.url(forResource: "renpy_runtime", withExtension: "zip") {
+                setenv("GALNEXUS_RENPY_RUNTIME_ZIP", zipURL.path, 1)
+                break
+            }
+        }
+        XCTAssertEqual(gal_core_renpy_register(), GAL_OK)
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+            var logMessages: [String] = []
+        }
+        let box = CaptureBox()
+        let ud = Unmanaged.passUnretained(box).toOpaque()
+
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+        cfg.low_memory_evict_threshold_mb = 250
+        cfg.host_userdata = ud
+        cfg.log_cb = { _, _, msg, rawUD in
+            guard let rawUD, let msg else { return }
+            let cap = Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue()
+            cap.logMessages.append(String(cString: msg))
+        }
+        cfg.text_hook_cb = { _, text, rawUD in
+            guard let rawUD, let text else { return }
+            let cap = Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue()
+            cap.hookedTexts.append(String(cString: text))
+        }
+
+        var handle: OpaquePointer?
+        let initRC = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                cfg.save_dir_path = cSave
+                cfg.cache_dir_path = cCache
+                return gal_core_init("galnexus.renpy", &cfg, &handle)
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+        defer { gal_core_teardown(&handle) }
+
+        let loadRC = gameDir.path.withCString { cGame in
+            "selftest_py2".withCString { cEntry in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cGame
+                launch.entry_file_path = cEntry
+                launch.viewport_width = 1920
+                launch.viewport_height = 1080
+                launch.viewport_scale = 2.0
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK, "Ren'Py selftest error: \(box.logMessages.joined(separator: " | "))")
+        XCTAssertTrue(box.hookedTexts.contains("Ren'Py 8 CPython VM Ready"))
+
+        let cacheContents = try fm.contentsOfDirectory(atPath: cacheDir.path)
+        XCTAssertTrue(cacheContents.contains(where: { $0.hasPrefix("py2compat_") }), "Expected Py2->3 compat overlay in cacheDir")
+
+        gal_core_notify_memory_pressure(handle, GAL_MEM_PRESSURE_CRITICAL)
+        gal_core_teardown(&handle)
+        XCTAssertNil(handle)
     }
 }

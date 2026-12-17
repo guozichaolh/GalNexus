@@ -208,6 +208,33 @@ public struct GameDetailConfigSheet: View {
                             }
                         }
 
+                        if game.effectiveEngine == .renpy {
+                            Section {
+                                Toggle("Ren'Py 6/7 (Python 2 → 3) 强制兼容转译", isOn: Binding<Bool>(
+                                    get: { library.games[idx].renpyForcePy2Compat ?? false },
+                                    set: { newVal in
+                                        library.updateGame(id: gameID) { $0.renpyForcePy2Compat = newVal }
+                                    }
+                                ))
+                                .font(AnimeFont.body)
+
+                                HStack {
+                                    Text("Python 运行时")
+                                        .font(AnimeFont.body)
+                                    Spacer()
+                                    Text("CPython 3.12.8 嵌入式")
+                                        .font(AnimeFont.badge)
+                                        .foregroundColor(AnimeColors.skyCyan)
+                                }
+
+                                Text("默认自动侦测旧版 Ren'Py 6/7 Python 2 语法并生成只读零拷贝兼容覆写层；在 4GB 设备上自动锁定 CG 缓存上限 (≤220MB) 并支持内存压力即刻回收。")
+                                    .font(AnimeFont.subheadline)
+                                    .foregroundColor(AnimeColors.textSecondary)
+                            } header: {
+                                Text("Ren'Py 8 运行时与 Py2 兼容").font(AnimeFont.badge)
+                            }
+                        }
+
                         Section {
                             Toggle("显示虚拟方向键 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad))
                                 .font(AnimeFont.body)

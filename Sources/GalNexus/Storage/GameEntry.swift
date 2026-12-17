@@ -20,6 +20,7 @@ public struct GameEntry: Identifiable, Codable, Hashable {
     public var encodingOverride: TextEncodingOption
     public var jitOverride: GameJITOverride
     public var customFontFileName: String?
+    public var renpyForcePy2Compat: Bool?
     public var gestureProfile: GestureConfig
     public var createdAt: Date
     public var lastPlayedAt: Date?
@@ -43,6 +44,7 @@ public struct GameEntry: Identifiable, Codable, Hashable {
         encodingOverride: TextEncodingOption = .auto,
         jitOverride: GameJITOverride = .inherit,
         customFontFileName: String? = nil,
+        renpyForcePy2Compat: Bool? = nil,
         gestureProfile: GestureConfig? = nil,
         createdAt: Date = Date(),
         lastPlayedAt: Date? = nil
@@ -61,6 +63,7 @@ public struct GameEntry: Identifiable, Codable, Hashable {
         self.encodingOverride = encodingOverride
         self.jitOverride = jitOverride
         self.customFontFileName = customFontFileName
+        self.renpyForcePy2Compat = renpyForcePy2Compat
         self.gestureProfile = gestureProfile ?? GestureConfig.defaultConfig(for: manualEngineOverride ?? detectedEngine)
         self.createdAt = createdAt
         self.lastPlayedAt = lastPlayedAt
