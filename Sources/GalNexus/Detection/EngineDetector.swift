@@ -256,6 +256,33 @@ public enum EngineDetector {
                 apkPayloadSubpath: "assets"
             )
         }
+        if lowerPaths.contains(where: { $0.hasPrefix("assets/") && $0.hasSuffix("gameexe.ini") }) {
+            let isAvg32 = lowerPaths.contains(where: {
+                $0.hasPrefix("assets/pdt/") || ($0.hasPrefix("assets/") && $0.contains("seen.txt") && !$0.hasPrefix("assets/g00/"))
+            }) && !lowerPaths.contains(where: { $0.hasPrefix("assets/g00/") })
+            let eng: EngineType = isAvg32 ? .avg32 : .realLive
+            return EngineDetectionResult(
+                engine: eng,
+                confidence: 0.95,
+                evidence: ["Tier 1 APK 劫持：检测到 Gameexe.ini 资源目录"],
+                variantHint: isAvg32 ? "APK 套壳劫持 (AVG32)" : "APK 套壳劫持 (RealLive)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
+        if lowerPaths.contains(where: {
+            $0.contains("libxsystem35") ||
+            ($0.hasPrefix("assets/") && ($0.hasSuffix("sa.ald") || $0.hasSuffix("ga.ald")))
+        }) {
+            return EngineDetectionResult(
+                engine: .aliceSoftSys3,
+                confidence: 0.96,
+                evidence: ["Tier 1 APK 劫持：检测到 AliceSoft System 3.x .ALD 封包或 libxsystem35.so"],
+                variantHint: "APK 套壳劫持 (XSystem35)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
 
         // Tier 3: True Android-Exclusive Apps/Games (Phase 8 GalDroidCore)
         if lowerPaths.contains(where: { $0.contains("libunity.so") || $0.contains("libil2cpp.so") }) {

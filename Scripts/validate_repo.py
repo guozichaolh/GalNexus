@@ -102,6 +102,10 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreVNDS.xcframework",
         "prebuilt/xcframeworks/GalCoreKiriKiri.xcframework",
         "prebuilt/xcframeworks/GalCoreRenPy.xcframework",
+        "prebuilt/xcframeworks/GalCoreAVG32.xcframework",
+        "prebuilt/xcframeworks/GalCoreRealLive.xcframework",
+        "prebuilt/xcframeworks/GalCoreXSystem35.xcframework",
+        "prebuilt/xcframeworks/GalCoreEasyRPG.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
         "prebuilt/resources/renpy_runtime.zip",
     ]:
@@ -197,18 +201,36 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreRenPy" / "gal_core_renpy.cpp",
         ROOT / "Cores" / "GalCoreRenPy" / "gal_renpy_bootstrap.py",
         ROOT / "Cores" / "GalCoreRenPy" / "gal_renpy_py2compat.py",
+        ROOT / "Cores" / "GalCoreAVG32" / "Cargo.toml",
+        ROOT / "Cores" / "GalCoreAVG32" / "src" / "lib.rs",
+        ROOT / "Cores" / "GalCoreAVG32" / "gal_core_avg32.c",
+        ROOT / "Cores" / "GalCoreRealLive" / "Cargo.toml",
+        ROOT / "Cores" / "GalCoreRealLive" / "src" / "lib.rs",
+        ROOT / "Cores" / "GalCoreRealLive" / "gal_core_reallive.c",
+        ROOT / "Cores" / "GalCoreXSystem35" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreXSystem35" / "gal_core_xsystem35.cpp",
+        ROOT / "Cores" / "GalCoreEasyRPG" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreEasyRPG" / "gal_core_easyrpg.cpp",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
+        ROOT / "Scripts" / "patch-xsystem35-ios.py",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
     for rp in required_phase4:
         if not rp.exists():
-            fail(f"Missing required Phase 4 file: {rp}")
+            fail(f"Missing required Phase 4/5A file: {rp}")
 
     native_hdr = (ROOT / "CoreABI" / "include" / "gal_native_cores.h").read_text(encoding="utf-8")
-    if "gal_core_renpy_register" not in native_hdr:
-        fail("CoreABI/include/gal_native_cores.h missing gal_core_renpy_register")
+    for req_reg in [
+        "gal_core_renpy_register",
+        "gal_core_avg32_register",
+        "gal_core_reallive_register",
+        "gal_core_xsystem35_register",
+        "gal_core_easyrpg_register",
+    ]:
+        if req_reg not in native_hdr:
+            fail(f"CoreABI/include/gal_native_cores.h missing {req_reg}")
 
 
 def main() -> None:

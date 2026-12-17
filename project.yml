@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "5"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -46,6 +46,14 @@ targets:
         embed: false
       - framework: prebuilt/xcframeworks/GalCoreRenPy.xcframework
         embed: false
+      - framework: prebuilt/xcframeworks/GalCoreAVG32.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreRealLive.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreXSystem35.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
+        embed: false
       - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
         embed: false
       - sdk: libc++.tbd
@@ -54,6 +62,7 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: AVFoundation.framework
       - sdk: CoreAudio.framework
+      - sdk: CoreFoundation.framework
       - sdk: CoreGraphics.framework
       - sdk: CoreHaptics.framework
       - sdk: CoreMotion.framework
@@ -63,6 +72,7 @@ targets:
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
+      - sdk: Security.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.app
@@ -78,6 +88,7 @@ targets:
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-ObjC"
+          - "-Wl,-no_compact_unwind"
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements

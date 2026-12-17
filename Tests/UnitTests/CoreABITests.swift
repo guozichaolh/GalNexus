@@ -266,6 +266,10 @@ final class CoreABITests: XCTestCase {
         XCTAssertEqual(gal_core_vnds_register(), GAL_OK)
         XCTAssertEqual(gal_core_kirikiri_register(), GAL_OK)
         XCTAssertEqual(gal_core_renpy_register(), GAL_OK)
+        XCTAssertEqual(gal_core_avg32_register(), GAL_OK)
+        XCTAssertEqual(gal_core_reallive_register(), GAL_OK)
+        XCTAssertEqual(gal_core_xsystem35_register(), GAL_OK)
+        XCTAssertEqual(gal_core_easyrpg_register(), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
@@ -279,6 +283,10 @@ final class CoreABITests: XCTestCase {
             "galnexus.core.vnds",
             "galnexus.krkrsdl2",
             "galnexus.renpy",
+            "galnexus.avg32",
+            "galnexus.rlvm",
+            "galnexus.xsystem35",
+            "galnexus.easyrpg",
             "galnexus.krkrsdl2"
         ]
         for coreID in sequence {
@@ -452,5 +460,156 @@ final class CoreABITests: XCTestCase {
         gal_core_notify_memory_pressure(handle, GAL_MEM_PRESSURE_CRITICAL)
         gal_core_teardown(&handle)
         XCTAssertNil(handle)
+    }
+
+    func testPhase5ACoresRegistered() {
+        XCTAssertEqual(gal_core_avg32_register(), GAL_OK)
+        XCTAssertEqual(gal_core_reallive_register(), GAL_OK)
+        XCTAssertEqual(gal_core_xsystem35_register(), GAL_OK)
+        XCTAssertEqual(gal_core_easyrpg_register(), GAL_OK)
+
+        let avgDesc = gal_core_find_descriptor("galnexus.avg32")
+        XCTAssertNotNil(avgDesc)
+        XCTAssertEqual(avgDesc?.pointee.engine_id, GAL_ENGINE_AVG32)
+        XCTAssertTrue(avgDesc?.pointee.supports_text_hook == true)
+
+        let rlDesc = gal_core_find_descriptor("galnexus.rlvm")
+        XCTAssertNotNil(rlDesc)
+        XCTAssertEqual(rlDesc?.pointee.engine_id, GAL_ENGINE_REALLIVE)
+        XCTAssertTrue(rlDesc?.pointee.supports_savestates == true)
+
+        let xsysDesc = gal_core_find_descriptor("galnexus.xsystem35")
+        XCTAssertNotNil(xsysDesc)
+        XCTAssertEqual(xsysDesc?.pointee.engine_id, GAL_ENGINE_ALICESOFT_SYS3)
+        XCTAssertTrue(xsysDesc?.pointee.supports_text_hook == true)
+
+        let easyDesc = gal_core_find_descriptor("galnexus.easyrpg")
+        XCTAssertNotNil(easyDesc)
+        XCTAssertEqual(easyDesc?.pointee.engine_id, GAL_ENGINE_RPGMAKER_2K_2K3)
+        XCTAssertTrue(easyDesc?.pointee.supports_savestates == true)
+    }
+
+    func testPhase5AEasyRPGRealGameLoadAndFrameStep() throws {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalEasyRPGTest-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        XCTAssertEqual(gal_core_easyrpg_register(), GAL_OK)
+
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+
+        var handle: OpaquePointer?
+        let initRC = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                cfg.save_dir_path = cSave
+                cfg.cache_dir_path = cCache
+                return gal_core_init("galnexus.easyrpg", &cfg, &handle)
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+        defer { gal_core_teardown(&handle) }
+
+        let loadRC = "__selftest__".withCString { cRoot in
+            "selftest".withCString { cEntry in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cRoot
+                launch.entry_file_path = cEntry
+                launch.viewport_width = 320
+                launch.viewport_height = 240
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK)
+
+        for _ in 0..<3 {
+            XCTAssertEqual(gal_core_frame_step(handle, 1.0 / 60.0), GAL_OK)
+        }
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+        XCTAssertGreaterThan(surf.width, 0)
+        XCTAssertGreaterThan(surf.height, 0)
+        XCTAssertEqual(surf.pixel_format, GAL_PIXEL_FORMAT_BGRA8888)
+        XCTAssertNotNil(surf.pixel_buffer)
+
+        gal_core_teardown(&handle)
+        XCTAssertNil(handle)
+    }
+
+    func testPhase5AAVG32RealLiveXSystem35SelftestAndZeroLeak() throws {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalCampCTest-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        XCTAssertEqual(gal_core_avg32_register(), GAL_OK)
+        XCTAssertEqual(gal_core_reallive_register(), GAL_OK)
+        XCTAssertEqual(gal_core_xsystem35_register(), GAL_OK)
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+        }
+        let cases: [(String, String, UInt32, UInt32, gal_pixel_format_t)] = [
+            ("galnexus.avg32", "AVG32 Rust Core Ready", 640, 480, GAL_PIXEL_FORMAT_RGBA8888),
+            ("galnexus.rlvm", "RealLive Rust Core Ready", 640, 480, GAL_PIXEL_FORMAT_RGBA8888),
+            ("galnexus.xsystem35", "テスト", 640, 400, GAL_PIXEL_FORMAT_BGRA8888),
+        ]
+
+        for (coreID, expectedText, expW, expH, expFmt) in cases {
+            let box = CaptureBox()
+            var cfg = gal_core_init_config_t()
+            cfg.abi_version = GAL_CORE_ABI_VERSION
+            cfg.texture_cache_limit_mb = 384
+            cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+            cfg.text_hook_cb = { _, text, rawUD in
+                guard let rawUD, let text else { return }
+                Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
+            }
+
+            var handle: OpaquePointer?
+            let initRC = saveDir.path.withCString { cSave in
+                cacheDir.path.withCString { cCache in
+                    cfg.save_dir_path = cSave
+                    cfg.cache_dir_path = cCache
+                    return coreID.withCString { gal_core_init($0, &cfg, &handle) }
+                }
+            }
+            XCTAssertEqual(initRC, GAL_OK, "Failed init for \(coreID)")
+            XCTAssertNotNil(handle)
+
+            let loadRC = "__selftest__".withCString { cRoot in
+                "selftest".withCString { cEntry in
+                    var launch = gal_game_launch_params_t()
+                    launch.game_root_path = cRoot
+                    launch.entry_file_path = cEntry
+                    return gal_core_load_game(handle, &launch)
+                }
+            }
+            XCTAssertEqual(loadRC, GAL_OK, "Failed load selftest for \(coreID)")
+            XCTAssertTrue(box.hookedTexts.contains(expectedText), "Missing expected text hook \(expectedText) for \(coreID): \(box.hookedTexts)")
+
+            var surf = gal_video_surface_t()
+            XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+            XCTAssertEqual(surf.width, expW)
+            XCTAssertEqual(surf.height, expH)
+            XCTAssertEqual(surf.pixel_format, expFmt)
+            XCTAssertNotNil(surf.pixel_buffer)
+
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+        }
     }
 }

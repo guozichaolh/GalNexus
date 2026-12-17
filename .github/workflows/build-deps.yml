@@ -33,13 +33,15 @@ jobs:
       - name: Compute Dependency Hashes
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_HASH=$(cat deps/deps-manifest.json CoreABI/sdl_driver/* Scripts/patch-sdl2-galnexus.py Scripts/patch-luajit-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_P4_HASH=$(cat deps/deps-manifest.json Scripts/patch-cpython-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          TP_P5_HASH=$(cat deps/deps-manifest.json | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_hash=${TP_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_p4_hash=${TP_P4_HASH}" >> "$GITHUB_OUTPUT"
-          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH} TP_P4_HASH=${TP_P4_HASH}"
+          echo "tp_p5_hash=${TP_P5_HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH} TP_P4_HASH=${TP_P4_HASH} TP_P5_HASH=${TP_P5_HASH}"
 
       - name: Restore Precompiled Deps Cache
         id: cache
@@ -66,6 +68,30 @@ jobs:
         with:
           path: .thirdparty-p4-cache
           key: galnexus-thirdparty-p4-v2-${{ steps.hash.outputs.tp_p4_hash }}
+          restore-keys: |
+            galnexus-thirdparty-p4-v2-
+
+      - name: Restore Phase 5 Third-Party Stage Cache
+        id: tp_p5_cache
+        if: steps.cache.outputs.cache-hit != 'true' && (${{ github.event_name != 'workflow_dispatch' || github.event.inputs.force_rebuild != 'true' }})
+        uses: actions/cache/restore@v4
+        with:
+          path: .thirdparty-p5-cache
+          key: galnexus-thirdparty-p5-v1-${{ steps.hash.outputs.tp_p5_hash }}
+          restore-keys: |
+            galnexus-thirdparty-p5-v1-
+
+      - name: Cache Cargo Crates for Rust Cores
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: galnexus-cargo-p5-${{ hashFiles('deps/deps-manifest.json', 'Cores/GalCoreAVG32/Cargo.toml', 'Cores/GalCoreRealLive/Cargo.toml') }}
+          restore-keys: |
+            galnexus-cargo-p5-
 
       - name: Setup Host Python 3.12.8 (for Cython & CPython cross-build)
         if: steps.cache.outputs.cache-hit != 'true'
@@ -73,24 +99,44 @@ jobs:
         with:
           python-version: '3.12.8'
 
-      - name: Install Build Tools
+      - name: Install Build Tools & Rust iOS Targets
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          for tool in cmake ninja pkg-config; do
+          for tool in cmake ninja pkg-config meson; do
             if ! command -v "$tool" >/dev/null 2>&1; then
               HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
             fi
           done
+          if ! command -v rustup >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install rustup
+            export PATH="$(brew --prefix rustup)/bin:$PATH"
+            rustup-init -y --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          RUST_VER="$(rustc --version 2>/dev/null | awk '{print $2}' || echo '0.0.0')"
+          if python3 -c "import sys; v=tuple(int(x) for x in '${RUST_VER}'.split('.')[:2]); sys.exit(0 if v >= (1,85) else 1)"; then
+            echo "Rust toolchain >= 1.85 verified (${RUST_VER})."
+          else
+            echo "Updating Rust toolchain from ${RUST_VER} to stable (>= 1.85 required for Edition 2024)..."
+            rustup update stable
+            rustup default stable
+          fi
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           python3 --version
           cmake --version
           ninja --version
+          meson --version
           pkg-config --version
+          rustc --version
+          cargo --version
 
       - name: Build iOS Static Libraries & XCFrameworks
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           GAL_THIRDPARTY_CACHE_DIR: ${{ github.workspace }}/.thirdparty-cache
           GAL_THIRDPARTY_P4_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p4-cache
+          GAL_THIRDPARTY_P5_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p5-cache
         run: |
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
@@ -109,6 +155,13 @@ jobs:
           path: .thirdparty-p4-cache
           key: galnexus-thirdparty-p4-v2-${{ steps.hash.outputs.tp_p4_hash }}
 
+      - name: Save Phase 5 Third-Party Stage Cache
+        if: steps.cache.outputs.cache-hit != 'true' && steps.tp_p5_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .thirdparty-p5-cache
+          key: galnexus-thirdparty-p5-v1-${{ steps.hash.outputs.tp_p5_hash }}
+
       - name: Verify XCFramework Outputs
         run: |
           test -d prebuilt/xcframeworks/GalCoreABI.xcframework
@@ -117,6 +170,10 @@ jobs:
           test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
           test -d prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
           test -d prebuilt/xcframeworks/GalCoreRenPy.xcframework
+          test -d prebuilt/xcframeworks/GalCoreAVG32.xcframework
+          test -d prebuilt/xcframeworks/GalCoreRealLive.xcframework
+          test -d prebuilt/xcframeworks/GalCoreXSystem35.xcframework
+          test -d prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
           test -f prebuilt/resources/renpy_runtime.zip
           test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
           cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"

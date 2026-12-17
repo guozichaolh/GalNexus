@@ -8,6 +8,7 @@ PREBUILT_DIR="${ROOT_DIR}/prebuilt"
 XCF_DIR="${PREBUILT_DIR}/xcframeworks"
 TP_CACHE_DIR="${GAL_THIRDPARTY_CACHE_DIR:-}"
 TP_P4_CACHE_DIR="${GAL_THIRDPARTY_P4_CACHE_DIR:-}"
+TP_P5_CACHE_DIR="${GAL_THIRDPARTY_P5_CACHE_DIR:-}"
 
 rm -rf "${PREBUILT_DIR}"
 mkdir -p "${WORK_DIR}/src" "${XCF_DIR}" "${PREBUILT_DIR}/resources"
@@ -46,7 +47,8 @@ shared_targets = {
     "libogg", "libvorbis", "opus",
     "SDL2", "SDL2_image", "SDL2_ttf", "SDL2_mixer",
     "LuaJIT", "WAMR", "FFmpeg",
-    "openssl", "harfbuzz"
+    "openssl", "harfbuzz",
+    "fmt", "expat", "inih", "libsndfile", "icu"
 }
 for item in data["shared_dependencies"]:
     if item["name"] in shared_targets and item.get("ref_type") != "tarball":
@@ -55,14 +57,37 @@ for item in data["shared_dependencies"]:
         print(item["ref"])
 
 engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2", "renpy"}
+seen_repos = set()
 for eng in data["engines"]:
-    if eng["id"] in engine_targets:
-        print(eng["id"])
+    eid = eng["id"]
+    if eid in engine_targets:
+        print(eid)
         print(eng["upstream_reference"])
         print(eng["ref"])
         for comp in eng.get("companion_repos", []):
             if comp.get("name") in {"pygame_sdl2", "cpython"}:
                 print(comp["name"])
+                print(comp["repo"])
+                print(comp["ref"])
+    elif eid == "reallive":
+        if "siglus_rs" not in seen_repos:
+            seen_repos.add("siglus_rs")
+            print("siglus_rs")
+            print(eng["upstream_reference"])
+            print(eng["ref"])
+    elif eid == "alicesoft_system":
+        for comp in eng.get("companion_repos", []):
+            if comp.get("name") == "xsystem35-sdl2":
+                print("xsystem35-sdl2")
+                print(comp["repo"])
+                print(comp["ref"])
+    elif eid == "easyrpg":
+        print("easyrpg_player")
+        print(eng["upstream_reference"])
+        print(eng["ref"])
+        for comp in eng.get("companion_repos", []):
+            if comp.get("name") == "liblcf":
+                print("liblcf")
                 print(comp["repo"])
                 print(comp["ref"])
 PY
@@ -90,10 +115,74 @@ PY
   echo "==> Fetching tarball ${name} (${url})"
   rm -rf "${dest}"
   mkdir -p "${dest}"
-  local tmp_tar="${WORK_DIR}/${name}.tar.xz"
+  local tmp_tar="${WORK_DIR}/${name}.tar"
+  local tar_flag="-xJf"
+  if [[ "${url}" == *.tar.gz || "${url}" == *.tgz ]]; then
+    tmp_tar="${WORK_DIR}/${name}.tar.gz"
+    tar_flag="-xzf"
+  else
+    tmp_tar="${WORK_DIR}/${name}.tar.xz"
+    tar_flag="-xJf"
+  fi
   curl -fsSL -L "${url}" -o "${tmp_tar}"
-  tar -xJf "${tmp_tar}" --strip-components=1 -C "${dest}"
+  tar "${tar_flag}" "${tmp_tar}" --strip-components=1 -C "${dest}"
   rm -f "${tmp_tar}"
+}
+
+fetch_icu_data_zip() {
+  local icu_in_dir="${WORK_DIR}/src/icu/icu4c/source/data/in"
+  local existing_dat
+  existing_dat="$(find "${icu_in_dir}" -maxdepth 1 -name 'icudt*.dat' -print -quit 2>/dev/null || true)"
+  if [[ -n "${existing_dat}" && -f "${existing_dat}" ]]; then
+    echo "==> Using existing ICU binary data archive: $(basename "${existing_dat}")"
+    return
+  fi
+  local url
+  url="$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in data["shared_dependencies"]:
+    if item["name"] == "icu":
+        print(item.get("data_zip_url", ""))
+        sys.exit(0)
+raise SystemExit("ICU entry missing from manifest")
+PY
+)"
+  if [[ -z "${url}" ]]; then
+    echo "ERROR: icu data_zip_url missing from manifest" >&2
+    exit 1
+  fi
+  echo "==> Fetching ICU prebuilt data archive (${url})"
+  local tmp_zip="${WORK_DIR}/icu-data-bin.zip"
+  curl -fsSL -L "${url}" -o "${tmp_zip}"
+  mkdir -p "${icu_in_dir}"
+  python3 - "${tmp_zip}" "${icu_in_dir}" <<'PY'
+import pathlib, shutil, sys, zipfile
+zip_path = pathlib.Path(sys.argv[1])
+dest_dir = pathlib.Path(sys.argv[2])
+found = False
+with zipfile.ZipFile(zip_path, "r") as zf:
+    for info in zf.infolist():
+        if not info.is_dir() and pathlib.Path(info.filename).name.endswith(".dat"):
+            out_file = dest_dir / pathlib.Path(info.filename).name
+            with zf.open(info) as src, open(out_file, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            print(f"Extracted ICU data archive: {out_file}")
+            found = True
+if not found:
+    raise RuntimeError("No .dat archive found inside ICU data zip")
+PY
+  rm -f "${tmp_zip}"
+}
+
+init_easyrpg_submodules() {
+  local erpg_dir="${WORK_DIR}/src/easyrpg_player"
+  local sub="builds/libretro/libretro-common"
+  if [[ ! -f "${erpg_dir}/${sub}/include/libretro.h" ]]; then
+    echo "==> Initializing EasyRPG submodule ${sub}"
+    git -C "${erpg_dir}" submodule update --init --depth 1 "${sub}" 2>/dev/null || \
+      git -C "${erpg_dir}" submodule update --init "${sub}"
+  fi
 }
 
 init_krkr_submodules() {
@@ -132,7 +221,10 @@ while IFS= read -r dep && IFS= read -r repo && IFS= read -r ref; do
 done < <(read_manifest_sources)
 
 init_krkr_submodules
+init_easyrpg_submodules
 fetch_tarball_dep "fribidi" "configure"
+fetch_tarball_dep "pixman" "meson.options"
+fetch_icu_data_zip
 
 echo "==> Applying GalNexus iOS compatibility patches to upstream sources"
 python3 "${ROOT_DIR}/Scripts/patch-sdl2-galnexus.py" "${WORK_DIR}/src/SDL2" "${ROOT_DIR}"
@@ -142,6 +234,7 @@ python3 "${ROOT_DIR}/Scripts/patch-vndc-ios.py" "${WORK_DIR}/src/vnds"
 python3 "${ROOT_DIR}/Scripts/patch-krkr-ios.py" "${WORK_DIR}/src/krkrsdl2"
 python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" "${WORK_DIR}/src/cpython"
 python3 "${ROOT_DIR}/Scripts/patch-renpy-ios.py" "${WORK_DIR}/src/pygame_sdl2" "${WORK_DIR}/src/renpy"
+python3 "${ROOT_DIR}/Scripts/patch-xsystem35-ios.py" "${WORK_DIR}/src/xsystem35-sdl2"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -324,7 +417,9 @@ check_exported_symbols() {
   shift 3
   local allowed_prefixes=("$@")
 
-  xcrun nm -m -gU "${lib_path}" > "${tmp_out}"
+  if ! xcrun nm -m -gU "${lib_path}" > "${tmp_out}" 2>/dev/null; then
+    xcrun nm-classic -m -gU "${lib_path}" > "${tmp_out}"
+  fi
   python3 - "${tmp_out}" "${lib_path}" "${mode}" "${allowed_prefixes[@]}" <<'PY'
 import re
 import sys
@@ -1094,6 +1189,355 @@ PY
   mv -f "${sysroot}/lib/libGalSharedDeps.a.phase4" "${sysroot}/lib/libGalSharedDeps.a"
 }
 
+build_host_icu_once() {
+  local icu_host="${WORK_DIR}/build/icu-host"
+  local cross_mk="${icu_host}/config/icucross.mk"
+  local pkgdata_bin="${icu_host}/bin/pkgdata"
+  if [[ -f "${cross_mk}" && -x "${pkgdata_bin}" ]]; then
+    echo "==> Reusing existing host ICU tools (${icu_host})"
+    return
+  fi
+  echo "========================================"
+  echo "Building Host ICU Tools (for iOS cross-build)"
+  echo "========================================"
+  rm -rf "${icu_host}"
+  mkdir -p "${icu_host}"
+  (
+    cd "${icu_host}"
+    unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET IPHONESIMULATOR_DEPLOYMENT_TARGET
+    CC="xcrun --sdk macosx clang -arch ${HOST_ARCH}" \
+    CXX="xcrun --sdk macosx clang++ -arch ${HOST_ARCH}" \
+    "${WORK_DIR}/src/icu/icu4c/source/configure" \
+      --disable-shared \
+      --enable-static \
+      --disable-extras \
+      --disable-icuio \
+      --disable-layoutex \
+      --disable-tests \
+      --disable-samples
+    make -j "${NCPU}"
+  )
+}
+
+build_phase5_thirdparty_for_slice() {
+  local sdk="$1"
+  local slice_name="$2"
+  local sysroot="$3"
+  local bdir="$4"
+  local p5_stage="${bdir}/p5_stage"
+
+  local p5_cache_ok=0
+  if [[ -n "${TP_P5_CACHE_DIR}" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libfmt.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libexpat.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libinih.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libpixman-1.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libsndfile.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libicuuc.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libicui18n.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/libicudata.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/liblcf.a" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/cmake/fmt/fmt-config.cmake" \
+     && -f "${TP_P5_CACHE_DIR}/${slice_name}/lib/cmake/liblcf/liblcf-config.cmake" ]]; then
+    p5_cache_ok=1
+  fi
+
+  if [[ "${p5_cache_ok}" -eq 1 ]]; then
+    echo "========================================"
+    echo "Restoring cached Phase 5 sysroot for ${slice_name}"
+    echo "========================================"
+    cp -R "${TP_P5_CACHE_DIR}/${slice_name}/lib/." "${sysroot}/lib/"
+    cp -R "${TP_P5_CACHE_DIR}/${slice_name}/include/." "${sysroot}/include/"
+  else
+    local sdk_path cc_bin cxx_bin ar_bin ranlib_bin strip_bin min_flag meson_subsys
+    sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
+    cc_bin="$(xcrun --sdk "${sdk}" --find clang)"
+    cxx_bin="$(xcrun --sdk "${sdk}" --find clang++)"
+    ar_bin="$(xcrun --sdk "${sdk}" --find ar)"
+    ranlib_bin="$(xcrun --sdk "${sdk}" --find ranlib)"
+    strip_bin="$(xcrun --sdk "${sdk}" --find strip)"
+    if [[ "${sdk}" == "iphonesimulator" ]]; then
+      min_flag="-mios-simulator-version-min=16.0"
+      meson_subsys="ios-simulator"
+    else
+      min_flag="-miphoneos-version-min=16.0"
+      meson_subsys="ios"
+    fi
+
+    rm -rf "${p5_stage}"
+    mkdir -p "${p5_stage}/lib" "${p5_stage}/include"
+
+    echo "========================================"
+    echo "Building Phase 5A Deps (fmt, expat, inih, pixman, libsndfile, ICU, liblcf) for ${slice_name}"
+    echo "========================================"
+
+    local p5_cmake=(
+      -G Ninja
+      -DCMAKE_SYSTEM_NAME=iOS
+      -DCMAKE_SYSTEM_PROCESSOR=arm64
+      -DCMAKE_OSX_SYSROOT="${sdk}"
+      -DCMAKE_OSX_ARCHITECTURES=arm64
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      -DCMAKE_C_VISIBILITY_PRESET=hidden
+      -DCMAKE_CXX_VISIBILITY_PRESET=hidden
+      -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON
+      -DCMAKE_C_FLAGS="-fno-common"
+      -DCMAKE_INSTALL_PREFIX="${p5_stage}"
+      -DCMAKE_PREFIX_PATH="${p5_stage}"
+      -DCMAKE_FIND_ROOT_PATH="${p5_stage}"
+      -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH
+      -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH
+      -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH
+    )
+
+    # 1. fmt 11.1.4
+    cmake -S "${WORK_DIR}/src/fmt" -B "${bdir}/fmt" \
+      "${p5_cmake[@]}" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DFMT_DOC=OFF \
+      -DFMT_TEST=OFF \
+      -DFMT_INSTALL=ON
+    cmake --build "${bdir}/fmt" -j "${NCPU}"
+    cmake --install "${bdir}/fmt"
+
+    # 2. expat R_2_11_0
+    cmake -S "${WORK_DIR}/src/expat/expat" -B "${bdir}/expat" \
+      "${p5_cmake[@]}" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DEXPAT_SHARED_LIBS=OFF \
+      -DEXPAT_BUILD_DOCS=OFF \
+      -DEXPAT_BUILD_EXAMPLES=OFF \
+      -DEXPAT_BUILD_TESTS=OFF \
+      -DEXPAT_BUILD_TOOLS=OFF \
+      -DEXPAT_BUILD_PKGCONFIG=OFF
+    cmake --build "${bdir}/expat" -j "${NCPU}"
+    cmake --install "${bdir}/expat"
+
+    # 3. inih (r62 static C library)
+    mkdir -p "${bdir}/inih"
+    "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 \
+      -fvisibility=hidden -fno-common \
+      -DINI_ALLOW_MULTILINE=1 \
+      -DINI_ALLOW_INLINE_COMMENTS=1 \
+      -DINI_STOP_ON_FIRST_ERROR=0 \
+      -c "${WORK_DIR}/src/inih/ini.c" -o "${bdir}/inih/ini.o"
+    "${ar_bin}" rcs "${p5_stage}/lib/libinih.a" "${bdir}/inih/ini.o"
+    "${ranlib_bin}" "${p5_stage}/lib/libinih.a"
+    cp -f "${WORK_DIR}/src/inih/ini.h" "${p5_stage}/include/ini.h"
+
+    # 4. pixman 0.44.2 (Meson static)
+    local pixman_cross="${bdir}/pixman-cross.txt"
+    cat > "${pixman_cross}" <<MESON
+[binaries]
+c = '${cc_bin}'
+ar = '${ar_bin}'
+strip = '${strip_bin}'
+
+[built-in options]
+c_args = ['-arch', 'arm64', '-isysroot', '${sdk_path}', '${min_flag}', '-fvisibility=hidden', '-fno-common', '-O2']
+c_link_args = ['-arch', 'arm64', '-isysroot', '${sdk_path}', '${min_flag}']
+
+[host_machine]
+system = 'darwin'
+subsystem = '${meson_subsys}'
+cpu_family = 'aarch64'
+cpu = 'arm64'
+endian = 'little'
+MESON
+    rm -rf "${bdir}/pixman"
+    meson setup "${bdir}/pixman" "${WORK_DIR}/src/pixman" \
+      --cross-file "${pixman_cross}" \
+      --prefix="${p5_stage}" \
+      --libdir=lib \
+      --buildtype=release \
+      --default-library=static \
+      -Dtests=disabled \
+      -Ddemos=disabled \
+      -Dgtk=disabled \
+      -Dlibpng=disabled \
+      -Dopenmp=disabled \
+      -Dtls=disabled \
+      -Dgnu-inline-asm=disabled \
+      -Da64-neon=disabled
+    ninja -C "${bdir}/pixman" -j "${NCPU}" install
+
+    # 5. libsndfile 1.2.2 (PCM/WAV/AIFF, zero external GPL deps)
+    cmake -S "${WORK_DIR}/src/libsndfile" -B "${bdir}/libsndfile" \
+      "${p5_cmake[@]}" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DBUILD_PROGRAMS=OFF \
+      -DBUILD_EXAMPLES=OFF \
+      -DBUILD_TESTING=OFF \
+      -DENABLE_EXTERNAL_LIBS=OFF \
+      -DENABLE_MPEG=OFF \
+      -DENABLE_CPACK=OFF \
+      -DINSTALL_MANPAGES=OFF \
+      -DINSTALL_PKGCONFIG_MODULE=OFF \
+      -DENABLE_PACKAGE_CONFIG=OFF
+    cmake --build "${bdir}/libsndfile" -j "${NCPU}"
+    cmake --install "${bdir}/libsndfile"
+
+    # 6. ICU 79.1 (static C/C++ + static data archive via host cross-build)
+    mkdir -p "${bdir}/icu"
+    (
+      cd "${bdir}/icu"
+      unset MACOSX_DEPLOYMENT_TARGET
+      CC="${cc_bin}" \
+      CXX="${cxx_bin}" \
+      AR="${ar_bin}" \
+      RANLIB="${ranlib_bin}" \
+      CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -O2 -fvisibility=hidden -fno-common -DU_STATIC_IMPLEMENTATION" \
+      CXXFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -O2 -fvisibility=hidden -fno-common -DU_STATIC_IMPLEMENTATION -std=c++17" \
+      ASFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+      LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+      "${WORK_DIR}/src/icu/icu4c/source/configure" \
+        --host=aarch64-apple-darwin \
+        --build="${HOST_ARCH}-apple-darwin" \
+        --with-cross-build="${WORK_DIR}/build/icu-host" \
+        --prefix="${p5_stage}" \
+        --enable-static \
+        --disable-shared \
+        --disable-dyload \
+        --disable-tools \
+        --disable-extras \
+        --disable-icuio \
+        --disable-layoutex \
+        --disable-tests \
+        --disable-samples \
+        --with-data-packaging=static
+      make -j "${NCPU}"
+      make install
+    )
+
+    # Guard against pkgdata assembling icudata without iOS/Simulator min-version flags.
+    if ! python3 - "${sdk}" "${p5_stage}/lib/libicudata.a" <<'PY'
+import re, subprocess, sys
+sdk = sys.argv[1]
+allowed = {"2", "IOS"} if sdk == "iphoneos" else {"7", "IOSSIMULATOR"}
+out = subprocess.check_output(["xcrun", "otool", "-l", sys.argv[2]], text=True, errors="replace")
+found = set(re.findall(r"^\s*platform\s+(\S+)", out, flags=re.M))
+if not found or (found - allowed):
+    sys.exit(1)
+PY
+    then
+      echo "==> Rebuilding libicudata.a with explicit iOS Mach-O platform flags (${sdk})"
+      local icudat_tmp="${bdir}/icu_dat_fix"
+      rm -rf "${icudat_tmp}"
+      mkdir -p "${icudat_tmp}"
+      local dat_file
+      dat_file="$(find "${WORK_DIR}/src/icu/icu4c/source/data/in" -maxdepth 1 -name 'icudt*.dat' -print -quit)"
+      DYLD_LIBRARY_PATH="${WORK_DIR}/build/icu-host/lib" \
+        "${WORK_DIR}/build/icu-host/bin/genccode" \
+        -n icudt79_dat -e icudt79 -f icudt79l_dat -d "${icudat_tmp}" "${dat_file}"
+      local dat_c
+      dat_c="$(find "${icudat_tmp}" -name 'icudt*.c' -print -quit)"
+      "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -fno-common \
+        -c "${dat_c}" -o "${icudat_tmp}/icudt79l_dat.o"
+      rm -f "${p5_stage}/lib/libicudata.a"
+      "${ar_bin}" rcs "${p5_stage}/lib/libicudata.a" "${icudat_tmp}/icudt79l_dat.o"
+      "${ranlib_bin}" "${p5_stage}/lib/libicudata.a"
+    fi
+
+    # 7. liblcf 0.8.1 (uses inih, ICU, expat from p5_stage)
+    cmake -S "${WORK_DIR}/src/liblcf" -B "${bdir}/liblcf" \
+      "${p5_cmake[@]}" \
+      -DCMAKE_CXX_FLAGS="-DU_STATIC_IMPLEMENTATION" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLIBLCF_WITH_INI=ON \
+      -DLIBLCF_WITH_ICU=ON \
+      -DLIBLCF_WITH_XML=ON \
+      -DLIBLCF_ENABLE_TOOLS=OFF \
+      -DLIBLCF_ENABLE_TESTS=OFF \
+      -DLIBLCF_UPDATE_MIMEDB=OFF \
+      -DLIBLCF_ENABLE_INSTALL=ON \
+      -DINIH_INCLUDE_DIR="${p5_stage}/include" \
+      -DINIH_LIBRARY="${p5_stage}/lib/libinih.a" \
+      -DICU_ROOT="${p5_stage}" \
+      -DICU_INCLUDE_DIR="${p5_stage}/include" \
+      -DICU_UC_LIBRARY="${p5_stage}/lib/libicuuc.a" \
+      -DICU_I18N_LIBRARY="${p5_stage}/lib/libicui18n.a" \
+      -DICU_DATA_LIBRARY="${p5_stage}/lib/libicudata.a" \
+      -DEXPAT_INCLUDE_DIR="${p5_stage}/include" \
+      -DEXPAT_LIBRARY="${p5_stage}/lib/libexpat.a"
+    cmake --build "${bdir}/liblcf" -j "${NCPU}"
+    cmake --install "${bdir}/liblcf"
+
+    # Make exported CMake config files relocatable when cached across workspaces.
+    python3 - "${p5_stage}" <<'PY'
+import pathlib, sys
+stage = pathlib.Path(sys.argv[1])
+stage_str = str(stage)
+stage_resolved = str(stage.resolve())
+for cmake_file in (stage / "lib" / "cmake").rglob("*.cmake"):
+    txt = cmake_file.read_text(encoding="utf-8", errors="replace")
+    updated = txt.replace(stage_resolved, "${_IMPORT_PREFIX}").replace(stage_str, "${_IMPORT_PREFIX}")
+    if updated != txt:
+        cmake_file.write_text(updated, encoding="utf-8")
+PY
+
+    echo "==> Verifying Phase 5A Mach-O target platforms (${slice_name})"
+    python3 - "${sdk}" \
+      "${p5_stage}/lib/libfmt.a" \
+      "${p5_stage}/lib/libexpat.a" \
+      "${p5_stage}/lib/libinih.a" \
+      "${p5_stage}/lib/libpixman-1.a" \
+      "${p5_stage}/lib/libsndfile.a" \
+      "${p5_stage}/lib/libicuuc.a" \
+      "${p5_stage}/lib/libicui18n.a" \
+      "${p5_stage}/lib/libicudata.a" \
+      "${p5_stage}/lib/liblcf.a" <<'PY'
+import re, subprocess, sys
+sdk = sys.argv[1]
+allowed = {"2", "IOS"} if sdk == "iphoneos" else {"7", "IOSSIMULATOR"}
+for lib in sys.argv[2:]:
+    out = subprocess.check_output(["xcrun", "otool", "-l", lib], text=True, errors="replace")
+    found = set(re.findall(r"^\s*platform\s+(\S+)", out, flags=re.M))
+    bad = found - allowed
+    if not found or bad:
+        print(f"ERROR: Phase 5A archive {lib} has wrong/empty Mach-O platform(s) {sorted(found)} for sdk={sdk}", file=sys.stderr)
+        sys.exit(1)
+print(f"Phase 5A platform audit PASSED for {len(sys.argv)-2} archives ({sdk}).")
+PY
+
+    cp -R "${p5_stage}/lib/." "${sysroot}/lib/"
+    cp -R "${p5_stage}/include/." "${sysroot}/include/"
+
+    if [[ -n "${TP_P5_CACHE_DIR}" ]]; then
+      echo "==> Storing Phase 5A third-party cache snapshot for ${slice_name}"
+      rm -rf "${TP_P5_CACHE_DIR}/${slice_name}"
+      mkdir -p "${TP_P5_CACHE_DIR}/${slice_name}/lib" "${TP_P5_CACHE_DIR}/${slice_name}/include"
+      cp -f \
+        "${p5_stage}/lib/libfmt.a" \
+        "${p5_stage}/lib/libexpat.a" \
+        "${p5_stage}/lib/libinih.a" \
+        "${p5_stage}/lib/libpixman-1.a" \
+        "${p5_stage}/lib/libsndfile.a" \
+        "${p5_stage}/lib/libicuuc.a" \
+        "${p5_stage}/lib/libicui18n.a" \
+        "${p5_stage}/lib/libicudata.a" \
+        "${p5_stage}/lib/liblcf.a" \
+        "${TP_P5_CACHE_DIR}/${slice_name}/lib/"
+      cp -R "${p5_stage}/lib/cmake" "${TP_P5_CACHE_DIR}/${slice_name}/lib/"
+      cp -R "${p5_stage}/include/." "${TP_P5_CACHE_DIR}/${slice_name}/include/"
+    fi
+  fi
+
+  echo "==> Merging Phase 5A shared libs into libGalSharedDeps.a (${slice_name})"
+  merge_static_archives "${sysroot}/lib/libGalSharedDeps.a.phase5" "${bdir}/merge_p5_shared" \
+    "${sysroot}/lib/libGalSharedDeps.a" \
+    "${sysroot}/lib/libfmt.a" \
+    "${sysroot}/lib/libexpat.a" \
+    "${sysroot}/lib/libinih.a" \
+    "${sysroot}/lib/libpixman-1.a" \
+    "${sysroot}/lib/libsndfile.a" \
+    "${sysroot}/lib/libicuuc.a" \
+    "${sysroot}/lib/libicui18n.a" \
+    "${sysroot}/lib/libicudata.a"
+  mv -f "${sysroot}/lib/libGalSharedDeps.a.phase5" "${sysroot}/lib/libGalSharedDeps.a"
+}
+
 build_slice() {
   local sdk="$1"
   local slice_name="$2"
@@ -1105,6 +1549,7 @@ build_slice() {
 
   build_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
   build_phase4_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
+  build_phase5_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
 
   local core_cmake=(
     -G Ninja
@@ -1156,11 +1601,188 @@ build_slice() {
     "${sysroot}/lib/libpython3.12.a"
   mv -f "${sysroot}/lib/libGalCoreRenPy.a.merged" "${sysroot}/lib/libGalCoreRenPy.a"
 
-  echo "==> Localizing internal C++ symbols for native cores (${slice_name})"
+  echo "==> Building Phase 5A Cores (XSystem35, EasyRPG, AVG32, RealLive) for ${slice_name}"
+  local sdk_path cc_bin ar_bin ranlib_bin min_flag
+  sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
+  cc_bin="$(xcrun --sdk "${sdk}" --find clang)"
+  ar_bin="$(xcrun --sdk "${sdk}" --find ar)"
+  ranlib_bin="$(xcrun --sdk "${sdk}" --find ranlib)"
+  if [[ "${sdk}" == "iphonesimulator" ]]; then
+    min_flag="-mios-simulator-version-min=16.0"
+  else
+    min_flag="-miphoneos-version-min=16.0"
+  fi
+
+  # 5A.1: AliceSoft System 3.x (xsystem35-sdl2)
+  cmake -S "${ROOT_DIR}/Cores/GalCoreXSystem35" -B "${bdir}/GalCoreXSystem35" "${core_cmake[@]}" \
+    -DXSYS35_SRC_DIR="${WORK_DIR}/src/xsystem35-sdl2"
+  cmake --build "${bdir}/GalCoreXSystem35" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreXSystem35"
+
+  # 5A.2: EasyRPG Player (static libretro) + GalCoreEasyRPG + liblcf
+  local p5_shim_lib="${bdir}/p5_shim_lib"
+  mkdir -p "${p5_shim_lib}"
+  for base_a in libz.a libpng16.a libfreetype.a libharfbuzz.a libogg.a libvorbis.a libvorbisfile.a; do
+    if [[ -f "${sysroot}/lib/${base_a}" ]]; then
+      cp -f "${sysroot}/lib/${base_a}" "${p5_shim_lib}/${base_a}"
+    else
+      ln -sf "${sysroot}/lib/libGalSharedDeps.a" "${p5_shim_lib}/${base_a}"
+    fi
+  done
+
+  cmake -S "${WORK_DIR}/src/easyrpg_player" -B "${bdir}/easyrpg_player" \
+    -G Ninja \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+    -DCMAKE_OSX_SYSROOT="${sdk}" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DCMAKE_C_VISIBILITY_PRESET=hidden \
+    -DCMAKE_CXX_VISIBILITY_PRESET=hidden \
+    -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
+    -DCMAKE_C_FLAGS="-fno-common" \
+    -DCMAKE_CXX_FLAGS="-DU_STATIC_IMPLEMENTATION" \
+    -DCMAKE_PREFIX_PATH="${sysroot}" \
+    -DCMAKE_FIND_ROOT_PATH="${sysroot}" \
+    -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+    -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+    -DPLAYER_TARGET_PLATFORM=libretro \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DPLAYER_BUILD_LIBLCF=OFF \
+    -DPLAYER_ENABLE_TESTS=OFF \
+    -DPLAYER_WITH_NATIVE_MIDI=OFF \
+    -DPLAYER_WITH_MPG123=OFF \
+    -DPLAYER_WITH_OPUS=OFF \
+    -DPLAYER_WITH_WILDMIDI=OFF \
+    -DPLAYER_WITH_FLUIDSYNTH=OFF \
+    -DPLAYER_WITH_FLUIDLITE=OFF \
+    -DPLAYER_WITH_XMP=OFF \
+    -DPLAYER_WITH_LHASA=OFF \
+    -DPLAYER_WITH_NLOHMANN_JSON=OFF \
+    -DPLAYER_AUDIO_RESAMPLER=OFF \
+    -DPLAYER_WITH_FREETYPE=ON \
+    -DPLAYER_WITH_HARFBUZZ=ON \
+    -DPLAYER_WITH_LIBSNDFILE=ON \
+    -DPLAYER_WITH_OGGVORBIS=ON \
+    -DPLAYER_ENABLE_FMMIDI=ON \
+    -DPLAYER_ENABLE_DRWAV=ON \
+    -DZLIB_INCLUDE_DIR="${sysroot}/include" \
+    -DZLIB_LIBRARY="${p5_shim_lib}/libz.a" \
+    -DPNG_PNG_INCLUDE_DIR="${sysroot}/include" \
+    -DPNG_LIBRARY="${p5_shim_lib}/libpng16.a" \
+    -DFREETYPE_INCLUDE_DIRS="${sysroot}/include/freetype2" \
+    -DFREETYPE_LIBRARY="${p5_shim_lib}/libfreetype.a" \
+    -DHARFBUZZ_INCLUDE_DIR="${sysroot}/include/harfbuzz" \
+    -DHARFBUZZ_LIBRARY="${p5_shim_lib}/libharfbuzz.a" \
+    -DPIXMAN_INCLUDE_DIR="${sysroot}/include/pixman-1" \
+    -DPIXMAN_LIBRARY="${sysroot}/lib/libpixman-1.a" \
+    -DSNDFILE_INCLUDE_DIR="${sysroot}/include" \
+    -DSNDFILE_LIBRARY="${sysroot}/lib/libsndfile.a" \
+    -DVORBISFILE_INCLUDE_DIR="${sysroot}/include" \
+    -DVORBISFILE_LIBRARY="${p5_shim_lib}/libvorbisfile.a" \
+    -DVORBIS_LIBRARY="${p5_shim_lib}/libvorbis.a" \
+    -DOGG_LIBRARY="${p5_shim_lib}/libogg.a" \
+    -DINIH_INCLUDE_DIR="${sysroot}/include" \
+    -DINIH_LIBRARY="${sysroot}/lib/libinih.a" \
+    -DICU_ROOT="${sysroot}" \
+    -DICU_INCLUDE_DIR="${sysroot}/include" \
+    -DICU_UC_LIBRARY="${sysroot}/lib/libicuuc.a" \
+    -DICU_I18N_LIBRARY="${sysroot}/lib/libicui18n.a" \
+    -DICU_DATA_LIBRARY="${sysroot}/lib/libicudata.a" \
+    -DEXPAT_INCLUDE_DIR="${sysroot}/include" \
+    -DEXPAT_LIBRARY="${sysroot}/lib/libexpat.a" \
+    -Dfmt_DIR="${sysroot}/lib/cmake/fmt" \
+    -Dliblcf_DIR="${sysroot}/lib/cmake/liblcf"
+  cmake --build "${bdir}/easyrpg_player" --target easyrpg_libretro -j "${NCPU}"
+
+  local easyrpg_lib retro_common_lib
+  easyrpg_lib="$(find "${bdir}/easyrpg_player" -maxdepth 2 \( -name 'easyrpg_libretro.a' -o -name 'libeasyrpg_libretro.a' \) -print -quit)"
+  retro_common_lib="$(find "${bdir}/easyrpg_player" -name 'libretro_common.a' -print -quit)"
+  if [[ -z "${easyrpg_lib}" || ! -f "${easyrpg_lib}" ]]; then
+    echo "ERROR: easyrpg_libretro.a not found after build" >&2
+    exit 1
+  fi
+  if [[ -z "${retro_common_lib}" || ! -f "${retro_common_lib}" ]]; then
+    echo "ERROR: libretro_common.a not found after build" >&2
+    exit 1
+  fi
+
+  cmake -S "${ROOT_DIR}/Cores/GalCoreEasyRPG" -B "${bdir}/GalCoreEasyRPG" "${core_cmake[@]}" \
+    -DCMAKE_CXX_FLAGS="-DU_STATIC_IMPLEMENTATION" \
+    -DEASYRPG_SRC_DIR="${WORK_DIR}/src/easyrpg_player" \
+    -DLIBLCF_SRC_DIR="${WORK_DIR}/src/liblcf"
+  cmake --build "${bdir}/GalCoreEasyRPG" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreEasyRPG"
+
+  merge_static_archives "${sysroot}/lib/libGalCoreEasyRPG.a.merged" "${bdir}/merge_easyrpg" \
+    "${sysroot}/lib/libGalCoreEasyRPG.a" \
+    "${easyrpg_lib}" \
+    "${retro_common_lib}" \
+    "${sysroot}/lib/liblcf.a"
+  mv -f "${sysroot}/lib/libGalCoreEasyRPG.a.merged" "${sysroot}/lib/libGalCoreEasyRPG.a"
+
+  # 5A.3 & 5A.4: VisualArt's AVG32 + RealLive (Rust siglus_rs crates + C99 ABI wrappers)
+  local rust_target dep_target_var cc_env_var
+  if [[ "${sdk}" == "iphonesimulator" ]]; then
+    rust_target="aarch64-apple-ios-sim"
+    dep_target_var="IPHONESIMULATOR_DEPLOYMENT_TARGET"
+    cc_env_var="CC_aarch64_apple_ios_sim"
+  else
+    rust_target="aarch64-apple-ios"
+    dep_target_var="IPHONEOS_DEPLOYMENT_TARGET"
+    cc_env_var="CC_aarch64_apple_ios"
+  fi
+
+  local rust_target_dir="${bdir}/rust-target"
+  env \
+    -u MACOSX_DEPLOYMENT_TARGET \
+    "SDKROOT=${sdk_path}" \
+    "${dep_target_var}=16.0" \
+    "${cc_env_var}=${cc_bin}" \
+    "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=${sdk_path}" \
+    cargo build --release --manifest-path "${ROOT_DIR}/Cores/GalCoreAVG32/Cargo.toml" \
+      --target "${rust_target}" --target-dir "${rust_target_dir}"
+
+  env \
+    -u MACOSX_DEPLOYMENT_TARGET \
+    "SDKROOT=${sdk_path}" \
+    "${dep_target_var}=16.0" \
+    "${cc_env_var}=${cc_bin}" \
+    "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=${sdk_path}" \
+    cargo build --release --manifest-path "${ROOT_DIR}/Cores/GalCoreRealLive/Cargo.toml" \
+      --target "${rust_target}" --target-dir "${rust_target_dir}"
+
+  mkdir -p "${bdir}/avg32_c" "${bdir}/reallive_c"
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common -I"${ROOT_DIR}/CoreABI/include" \
+    -c "${ROOT_DIR}/Cores/GalCoreAVG32/gal_core_avg32.c" -o "${bdir}/avg32_c/gal_core_avg32.o"
+  "${ar_bin}" rcs "${bdir}/avg32_c/libgal_avg32_c.a" "${bdir}/avg32_c/gal_core_avg32.o"
+  "${ranlib_bin}" "${bdir}/avg32_c/libgal_avg32_c.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreAVG32.a" "${bdir}/merge_avg32" \
+    "${bdir}/avg32_c/libgal_avg32_c.a" \
+    "${rust_target_dir}/${rust_target}/release/libgal_core_avg32.a"
+
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common -I"${ROOT_DIR}/CoreABI/include" \
+    -c "${ROOT_DIR}/Cores/GalCoreRealLive/gal_core_reallive.c" -o "${bdir}/reallive_c/gal_core_reallive.o"
+  "${ar_bin}" rcs "${bdir}/reallive_c/libgal_reallive_c.a" "${bdir}/reallive_c/gal_core_reallive.o"
+  "${ranlib_bin}" "${bdir}/reallive_c/libgal_reallive_c.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreRealLive.a" "${bdir}/merge_reallive" \
+    "${bdir}/reallive_c/libgal_reallive_c.a" \
+    "${rust_target_dir}/${rust_target}/release/libgal_core_reallive.a"
+
+  echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/loc_krkr" "_gal_core_kirikiri_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreRenPy.a" "${bdir}/loc_renpy" "_gal_core_renpy_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreAVG32.a" "${bdir}/loc_avg32" "_gal_core_avg32_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreRealLive.a" "${bdir}/loc_reallive" "_gal_core_reallive_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreXSystem35.a" "${bdir}/loc_xsys35" "_gal_core_xsystem35_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/loc_easyrpg" "_gal_core_easyrpg_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -1168,8 +1790,13 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/nm_vnds.txt" "require_any" "_gal_core_vnds_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreKiriKiri.a" "${bdir}/nm_krkr.txt" "require_any" "_gal_core_kirikiri_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreRenPy.a" "${bdir}/nm_renpy.txt" "require_any" "_gal_core_renpy_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreAVG32.a" "${bdir}/nm_avg32.txt" "require_any" "_gal_core_avg32_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreRealLive.a" "${bdir}/nm_reallive.txt" "require_any" "_gal_core_reallive_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreXSystem35.a" "${bdir}/nm_xsys35.txt" "require_any" "_gal_core_xsystem35_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/nm_easyrpg.txt" "require_any" "_gal_core_easyrpg_register"
 }
 
+build_host_icu_once
 build_slice "iphoneos" "ios-arm64"
 build_slice "iphonesimulator" "ios-arm64-simulator"
 
@@ -1216,6 +1843,26 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreRenPy.a" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreRenPy.a" \
   -output "${XCF_DIR}/GalCoreRenPy.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreAVG32.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreAVG32.a" \
+  -output "${XCF_DIR}/GalCoreAVG32.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreRealLive.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreRealLive.a" \
+  -output "${XCF_DIR}/GalCoreRealLive.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreXSystem35.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreXSystem35.a" \
+  -output "${XCF_DIR}/GalCoreXSystem35.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreEasyRPG.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreEasyRPG.a" \
+  -output "${XCF_DIR}/GalCoreEasyRPG.xcframework"
 
 echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pure-Python deps + pygame_sdl2 + Ren'Py 8 + bootstrap)"
 python3 - "${WORK_DIR}/src/cpython/Lib" \
@@ -1331,4 +1978,4 @@ PY
 echo "==> Packing prebuilt tarball"
 tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks resources
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
-echo "Done building Phase 4 iOS dependencies and cores."
+echo "Done building Phase 5A iOS dependencies and cores."

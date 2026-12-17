@@ -191,7 +191,17 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
     }
 
     public var isPlayableInCurrentBuild: Bool {
-        camp == .campA || self == .onscripter || self == .ponscripter || self == .vnds || self == .kirikiri2 || self == .kirikiriZ || self == .renpy
+        camp == .campA ||
+        self == .onscripter ||
+        self == .ponscripter ||
+        self == .vnds ||
+        self == .kirikiri2 ||
+        self == .kirikiriZ ||
+        self == .renpy ||
+        self == .realLive ||
+        self == .avg32 ||
+        self == .aliceSoftSys3 ||
+        self == .rpgMaker2k2k3
     }
 
     public var targetPhaseLabel: String {
@@ -204,7 +214,13 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
             case .renpy: return "Phase 4 · 已就绪"
             default: return "Phase 2"
             }
-        case .campC, .campD: return "Phase 5"
+        case .campC, .campD:
+            switch self {
+            case .realLive, .avg32, .aliceSoftSys3, .rpgMaker2k2k3:
+                return "Phase 5A · 已就绪"
+            default:
+                return "Phase 5B"
+            }
         case .campE, .reserved: return "Phase 6"
         case .tier2Win32: return "Phase 7 · GalWin32Core"
         case .tier3Android: return "Phase 8 · GalDroidCore"

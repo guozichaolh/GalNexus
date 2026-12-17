@@ -193,6 +193,18 @@ final class EngineDetectorTests: XCTestCase {
         XCTAssertEqual(onsAPK.engine, .onscripter)
         XCTAssertTrue(onsAPK.isAPKHijack)
 
+        let rlAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/Gameexe.ini", "assets/SEEN.TXT"])
+        XCTAssertEqual(rlAPK.engine, .avg32)
+        XCTAssertTrue(rlAPK.isAPKHijack)
+        XCTAssertTrue(rlAPK.engine.isPlayableInCurrentBuild)
+
+        let xsysAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/RanceSA.ALD"])
+        XCTAssertEqual(xsysAPK.engine, .aliceSoftSys3)
+        XCTAssertTrue(xsysAPK.isAPKHijack)
+        XCTAssertTrue(xsysAPK.engine.isPlayableInCurrentBuild)
+        XCTAssertTrue(EngineType.rpgMaker2k2k3.isPlayableInCurrentBuild)
+        XCTAssertTrue(EngineType.realLive.isPlayableInCurrentBuild)
+
         // Tier 3 Android-Exclusive: Unity arm64 vs armeabi-v7a, and Godot
         let unity64 = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libil2cpp.so"])
         XCTAssertEqual(unity64.engine, .androidUnity)

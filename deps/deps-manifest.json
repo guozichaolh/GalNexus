@@ -240,10 +240,63 @@
       "role": "Unicode bidirectional text algorithm for Ren'Py"
     },
     {
+      "name": "fmt",
+      "repo": "https://github.com/fmtlib/fmt.git",
+      "ref": "11.1.4",
+      "ref_type": "tag",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "Core formatting library for EasyRPG Player"
+    },
+    {
+      "name": "expat",
+      "repo": "https://github.com/libexpat/libexpat.git",
+      "ref": "R_2_11_0",
+      "ref_type": "tag",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "cmake",
+      "cmake_subdir": "expat",
+      "role": "XML parsing support for EasyRPG/liblcf"
+    },
+    {
+      "name": "inih",
+      "repo": "https://github.com/benhoyt/inih.git",
+      "ref": "r62",
+      "ref_type": "tag",
+      "commit": "26254ee9de7681f8825433415443e7116ff24b98",
+      "license": "BSD-3-Clause",
+      "phase": 5,
+      "build_system": "clang_static",
+      "role": "Lightweight INI parser required by EasyRPG/liblcf"
+    },
+    {
+      "name": "pixman",
+      "repo": "https://www.cairographics.org/releases/pixman-0.44.2.tar.gz",
+      "ref": "0.44.2",
+      "ref_type": "tarball",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "meson",
+      "role": "Pixel manipulation library for EasyRPG Player & mkxp-z"
+    },
+    {
+      "name": "libsndfile",
+      "repo": "https://github.com/libsndfile/libsndfile.git",
+      "ref": "1.2.2",
+      "ref_type": "tag",
+      "license": "LGPL-2.1-or-later",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "PCM/WAV/AIFF audio decoding for EasyRPG Player & xsystem4"
+    },
+    {
       "name": "icu",
       "repo": "https://github.com/unicode-org/icu.git",
       "ref": "release-79.1",
       "ref_type": "tag",
+      "data_zip_url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-data-bin-l.zip",
       "license": "Unicode-3.0",
       "phase": 5,
       "build_system": "autoconf_make",
@@ -412,9 +465,18 @@
       "camp": "C",
       "phase": 5,
       "integration": "galcoreabi_xcframework",
-      "upstream_reference": "https://github.com/eglaysher/rlvm.git",
-      "ref": "e38cda7783dc",
-      "license": "GPL-3.0-or-later"
+      "upstream_reference": "https://github.com/xmoezzz/siglus_rs.git",
+      "ref": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
+      "license": "MPL-2.0",
+      "notes": "Pure-Rust crates/reallive core replaces legacy SDL1.2/Boost/GLEW rlvm on iOS",
+      "companion_repos": [
+        {
+          "name": "rlvm-desktop-ref",
+          "repo": "https://github.com/eglaysher/rlvm.git",
+          "ref": "e38cda7783dc",
+          "license": "GPL-3.0-or-later"
+        }
+      ]
     },
     {
       "id": "avg32",
@@ -422,7 +484,7 @@
       "phase": 5,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/xmoezzz/siglus_rs.git",
-      "ref": "main",
+      "ref": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
       "license": "MPL-2.0",
       "companion_repos": [
         {

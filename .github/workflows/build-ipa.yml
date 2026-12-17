@@ -43,7 +43,7 @@ jobs:
       - name: Compute Dependency Hash
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "Expected DEPS_HASH=${DEPS_HASH}"
 
@@ -71,15 +71,22 @@ jobs:
           test -d prebuilt/xcframeworks/GalCoreVNDS.xcframework
           test -d prebuilt/xcframeworks/GalCoreKiriKiri.xcframework
           test -d prebuilt/xcframeworks/GalCoreRenPy.xcframework
+          test -d prebuilt/xcframeworks/GalCoreAVG32.xcframework
+          test -d prebuilt/xcframeworks/GalCoreRealLive.xcframework
+          test -d prebuilt/xcframeworks/GalCoreXSystem35.xcframework
+          test -d prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
           test -f prebuilt/resources/renpy_runtime.zip
 
       - name: Tier 3 - Cold-Start Fallback Build Deps
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
         run: |
           echo "Prebuilt dependencies not yet cached or released; running cold-start build..."
-          for tool in cmake ninja pkg-config; do
+          for tool in cmake ninja pkg-config meson; do
             command -v "$tool" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
           done
+          if command -v rustup >/dev/null 2>&1; then
+            rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          fi
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
 
@@ -142,10 +149,10 @@ jobs:
           TIER="${{ github.event.inputs.signing_tier || 'free' }}"
           if [[ "${TIER}" == "paid" ]]; then
             XCODE_CONFIG="Release-HighMemory"
-            IPA_NAME="GalNexus-Phase4-PaidHighMem-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase5A-PaidHighMem-unsigned.ipa"
           else
             XCODE_CONFIG="Release"
-            IPA_NAME="GalNexus-Phase4-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase5A-unsigned.ipa"
           fi
           APP_BUNDLE="build/DerivedData/Build/Products/${XCODE_CONFIG}-iphoneos/GalNexus.app"
           bash Scripts/package-ipa.sh "${APP_BUNDLE}" "dist/${IPA_NAME}"
@@ -153,7 +160,7 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GalNexus-Phase4-unsigned-ipa
+          name: GalNexus-Phase5A-unsigned-ipa
           path: |
             dist/*.ipa
             dist/*.ipa.sha256
