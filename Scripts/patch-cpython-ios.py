@@ -168,12 +168,12 @@ select -DPy_BUILD_CORE_BUILTIN selectmodule.c
 unicodedata -DPy_BUILD_CORE_BUILTIN unicodedata.c
 zlib -DPy_BUILD_CORE_BUILTIN {ssl_inc} {ssl_lib} zlibmodule.c -lz
 
-pyexpat -DPy_BUILD_CORE_BUILTIN expat/xmlparse.c expat/xmlrole.c expat/xmltok.c pyexpat.c -I$(srcdir)/Modules/expat -DHAVE_EXPAT_CONFIG_H -DXML_POOR_ENTROPY -DUSE_PYEXPAT_CAPI
+pyexpat -DPy_BUILD_CORE_BUILTIN pyexpat.c -I$(srcdir)/Modules/expat -DHAVE_EXPAT_CONFIG_H -DXML_POOR_ENTROPY -DUSE_PYEXPAT_CAPI
 _elementtree -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/expat -DHAVE_EXPAT_CONFIG_H -DUSE_PYEXPAT_CAPI _elementtree.c
 
 _md5 md5module.c -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/_hacl/include -I$(srcdir)/Modules/_hacl _hacl/Hacl_Hash_MD5.c -D_BSD_SOURCE -D_DEFAULT_SOURCE
 _sha1 sha1module.c -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/_hacl/include -I$(srcdir)/Modules/_hacl _hacl/Hacl_Hash_SHA1.c -D_BSD_SOURCE -D_DEFAULT_SOURCE
-_sha2 sha2module.c -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/_hacl/include -I$(srcdir)/Modules/_hacl _hacl/Hacl_Hash_SHA2.c -D_BSD_SOURCE -D_DEFAULT_SOURCE
+_sha2 sha2module.c -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/_hacl/include -I$(srcdir)/Modules/_hacl -D_BSD_SOURCE -D_DEFAULT_SOURCE
 _sha3 sha3module.c -DPy_BUILD_CORE_BUILTIN -I$(srcdir)/Modules/_hacl/include -I$(srcdir)/Modules/_hacl _hacl/Hacl_Hash_SHA3.c -D_BSD_SOURCE -D_DEFAULT_SOURCE
 _blake2 -DPy_BUILD_CORE_BUILTIN _blake2/blake2module.c _blake2/blake2b_impl.c _blake2/blake2s_impl.c -D_BSD_SOURCE -D_DEFAULT_SOURCE
 

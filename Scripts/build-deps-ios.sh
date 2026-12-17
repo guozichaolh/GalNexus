@@ -1000,9 +1000,17 @@ PY
       grep -q 'PyInit_zlib' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit_zlib missing from Modules/config.c" >&2; exit 1; }
       grep -q 'PyInit__ssl' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__ssl missing from Modules/config.c" >&2; exit 1; }
       grep -q 'PyInit__struct' "${py_bdir}/Modules/config.c" || { echo "ERROR: PyInit__struct missing from Modules/config.c" >&2; exit 1; }
-      make -j "${NCPU}" libpython3.12.a
+      make -j "${NCPU}" libpython3.12.a Modules/expat/libexpat.a Modules/_hacl/libHacl_Hash_SHA2.a
+      merge_static_archives "${py_bdir}/libpython3.12.merged.a" "${py_bdir}/merge_extra" \
+        "${py_bdir}/libpython3.12.a" \
+        "${py_bdir}/Modules/expat/libexpat.a" \
+        "${py_bdir}/Modules/_hacl/libHacl_Hash_SHA2.a"
+      mv -f "${py_bdir}/libpython3.12.merged.a" "${py_bdir}/libpython3.12.a"
       xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit_zlib' || { echo "ERROR: PyInit_zlib missing from libpython3.12.a" >&2; exit 1; }
       xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit__ssl' || { echo "ERROR: PyInit__ssl missing from libpython3.12.a" >&2; exit 1; }
+      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit_pyexpat' || { echo "ERROR: PyInit_pyexpat missing from libpython3.12.a" >&2; exit 1; }
+      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'XML_ParserCreate' || { echo "ERROR: XML_ParserCreate missing from libpython3.12.a" >&2; exit 1; }
+      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit__sha2' || { echo "ERROR: PyInit__sha2 missing from libpython3.12.a" >&2; exit 1; }
       mkdir -p "${p4_stage}/include/python3.12" "${p4_stage}/lib"
       cp -f "${py_bdir}/libpython3.12.a" "${p4_stage}/lib/"
       cp -R "${WORK_DIR}/src/cpython/Include/." "${p4_stage}/include/python3.12/"
