@@ -54,7 +54,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     nonisolated(unsafe) private var coreHandle: OpaquePointer?
     private var metalLayerPtr: UnsafeMutableRawPointer?
     private var displayLink: CADisplayLink?
-    private var securityScopedURL: URL?
+    private var resolvedLocation: ResolvedGameLocation?
     private var hasStartedCore = false
     private var hasCleanedUp = false
     private var memPressureToken: UUID?
@@ -109,17 +109,16 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         memoryManager.acquireArena(.tier1NativeOrWeb)
         jitManager.refreshStatus(reason: .preGameLaunch)
 
-        guard let resolvedRoot = game.resolveURL() else {
-            loadError = "无法解析游戏路径书签，请在「导入」页重新挂载该目录。"
+        let loc: ResolvedGameLocation
+        do {
+            loc = try library.resolveLocation(for: game)
+        } catch {
+            loadError = "无法解析游戏路径书签，请在「导入」页重新挂载该目录 (\(error.localizedDescription))。"
             isStarting = false
             return
         }
-
-        if game.storageMode == .securityScopedBookmark {
-            if resolvedRoot.startAccessingSecurityScopedResource() {
-                securityScopedURL = resolvedRoot
-            }
-        }
+        self.resolvedLocation = loc
+        let resolvedRoot = loc.rootURL
 
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         let saveDir = docs.appendingPathComponent("GalNexusSaves/\(game.id.uuidString)", isDirectory: true)
@@ -206,8 +205,10 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         library.markPlayed(id: game.id)
         audioHost.start(coreHandle: validHandle)
 
-        memPressureToken = memoryManager.registerEvictionHandler { level in
-            gal_core_notify_memory_pressure(validHandle, level)
+        memPressureToken = memoryManager.registerEvictionHandler { [weak self] level in
+            if let handle = self?.currentHandle() {
+                gal_core_notify_memory_pressure(handle, level)
+            }
         }
 
         startDisplayLoop()
@@ -284,10 +285,8 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             coreHandle = nil
         }
 
-        if let secURL = securityScopedURL {
-            secURL.stopAccessingSecurityScopedResource()
-            securityScopedURL = nil
-        }
+        resolvedLocation?.stopAccessIfNeeded()
+        resolvedLocation = nil
         memoryManager.releaseActiveArena()
     }
 

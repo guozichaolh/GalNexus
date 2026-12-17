@@ -148,13 +148,14 @@ public struct AnimePrimaryButtonStyle: ButtonStyle {
 }
 
 public struct AnimeCoverArtworkView: View {
+    @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var artworkService: AnimeArtworkService
     public let game: GameEntry
     public let resolvedRootURL: URL?
 
     @State private var loadedImage: UIImage?
 
-    public init(game: GameEntry, resolvedRootURL: URL?) {
+    public init(game: GameEntry, resolvedRootURL: URL? = nil) {
         self.game = game
         self.resolvedRootURL = resolvedRootURL
     }
@@ -197,7 +198,10 @@ public struct AnimeCoverArtworkView: View {
         }
         .clipped()
         .task(id: game.id) {
-            if let localCover = artworkService.resolveLocalCoverURL(in: resolvedRootURL),
+            let scopedLoc = resolvedRootURL == nil ? (try? library.resolveLocation(for: game)) : nil
+            defer { scopedLoc?.stopAccessIfNeeded() }
+            let targetRoot = resolvedRootURL ?? scopedLoc?.rootURL
+            if let localCover = artworkService.resolveLocalCoverURL(in: targetRoot),
                let img = AnimeArtworkService.downsampleImage(at: localCover, maxPixelSize: 640) {
                 loadedImage = img
                 return

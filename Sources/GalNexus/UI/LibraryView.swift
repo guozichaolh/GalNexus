@@ -289,7 +289,7 @@ private struct AnimeGameGridCard: View {
     var body: some View {
         AnimeGlassCard(padding: 12) {
             VStack(alignment: .leading, spacing: 10) {
-                AnimeCoverArtworkView(game: game, resolvedRootURL: game.resolveURL())
+                AnimeCoverArtworkView(game: game)
                     .frame(height: 126)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .onTapGesture(perform: onPlay)
