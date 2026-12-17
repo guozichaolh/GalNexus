@@ -17,6 +17,9 @@ GAL_API gal_result_t gal_core_xsystem35_register(void);
 GAL_API gal_result_t gal_core_easyrpg_register(void);
 GAL_API gal_result_t gal_core_xsystem4_register(void);
 GAL_API gal_result_t gal_core_mkxpz_register(void);
+GAL_API gal_result_t gal_core_bgi_register(void);
+GAL_API gal_result_t gal_core_catsystem2_register(void);
+GAL_API gal_result_t gal_core_artemis_register(void);
 
 #ifdef __cplusplus
 }

@@ -113,6 +113,15 @@ for eng in data["engines"]:
                 print("liblcf")
                 print(comp["repo"])
                 print(comp["ref"])
+    elif eid in {"artemis", "catsystem2", "bgi_ethornell"} and eng.get("batch") == "6A":
+        name_map = {
+            "artemis": "artemis_compat",
+            "catsystem2": "catsystem2",
+            "bgi_ethornell": "openbgi",
+        }
+        print(name_map[eid])
+        print(eng.get("repo") or eng["upstream_reference"])
+        print(eng["ref"])
 PY
 }
 
@@ -312,6 +321,7 @@ python3 "${ROOT_DIR}/Scripts/patch-physfs-ios.py" "${WORK_DIR}/src/physfs"
 python3 "${ROOT_DIR}/Scripts/patch-ruby-ios.py" "${WORK_DIR}/src/ruby"
 python3 "${ROOT_DIR}/Scripts/patch-xsystem4-ios.py" "${WORK_DIR}/src/xsystem4" "${WORK_DIR}/src/libsys4"
 python3 "${ROOT_DIR}/Scripts/patch-mkxpz-ios.py" "${WORK_DIR}/src/mkxp_z"
+python3 "${ROOT_DIR}/Scripts/patch-artemis-ios.py" "${WORK_DIR}/src/artemis_compat"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2387,6 +2397,30 @@ build_slice() {
     "${p5b_sysroot}/lib/libyaml.a"
   mv -f "${sysroot}/lib/libGalCoreMkxpZ.a.merged" "${sysroot}/lib/libGalCoreMkxpZ.a"
 
+  # Phase 6A build rev: 1
+  # 6A.1: BGI / Ethornell (Cytlan/openbgi ISO C99 + FreeType + Vorbisfile + FFmpeg)
+  cmake -S "${ROOT_DIR}/Cores/GalCoreBGI" -B "${bdir}/GalCoreBGI" "${core_cmake[@]}" \
+    -DOPENBGI_SRC_DIR="${WORK_DIR}/src/openbgi"
+  cmake --build "${bdir}/GalCoreBGI" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreBGI"
+
+  # 6A.2: CatSystem2 (Enginehost-project C11 + KCS VM + FES/CST/HG3 + stb_vorbis)
+  cmake -S "${ROOT_DIR}/Cores/GalCoreCatSystem2" -B "${bdir}/GalCoreCatSystem2" "${core_cmake[@]}" \
+    -DCS2_SRC_DIR="${WORK_DIR}/src/catsystem2"
+  cmake --build "${bdir}/GalCoreCatSystem2" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreCatSystem2"
+
+  # 6A.3: Artemis Engine (SIRENA-Core/artemis-compat C++17 + shared LuaJIT + ANGLE Metal GLES2 + AudioUnit)
+  cmake -S "${ROOT_DIR}/Cores/GalCoreArtemis" -B "${bdir}/GalCoreArtemis" "${core_cmake[@]}" \
+    -DARTEMIS_SRC_DIR="${WORK_DIR}/src/artemis_compat"
+  cmake --build "${bdir}/GalCoreArtemis" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreArtemis"
+
+  merge_static_archives "${sysroot}/lib/libGalCoreArtemis.a.merged" "${bdir}/merge_artemis" \
+    "${sysroot}/lib/libGalCoreArtemis.a" \
+    "${bdir}/GalCoreArtemis/artemis-build/libartemis_core.a"
+  mv -f "${sysroot}/lib/libGalCoreArtemis.a.merged" "${sysroot}/lib/libGalCoreArtemis.a"
+
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
@@ -2398,6 +2432,9 @@ build_slice() {
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/loc_easyrpg" "_gal_core_easyrpg_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreXSystem4.a" "${bdir}/loc_xsys4" "_gal_core_xsystem4_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreMkxpZ.a" "${bdir}/loc_mkxpz" "_gal_core_mkxpz_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreBGI.a" "${bdir}/loc_bgi" "_gal_core_bgi_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreCatSystem2.a" "${bdir}/loc_cs2" "_gal_core_catsystem2_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/loc_artemis" "_gal_core_artemis_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -2411,6 +2448,9 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/nm_easyrpg.txt" "require_any" "_gal_core_easyrpg_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreXSystem4.a" "${bdir}/nm_xsys4.txt" "require_any" "_gal_core_xsystem4_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreMkxpZ.a" "${bdir}/nm_mkxpz.txt" "require_any" "_gal_core_mkxpz_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreBGI.a" "${bdir}/nm_bgi.txt" "require_any" "_gal_core_bgi_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreCatSystem2.a" "${bdir}/nm_cs2.txt" "require_any" "_gal_core_catsystem2_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/nm_artemis.txt" "require_any" "_gal_core_artemis_register"
 }
 
 build_host_icu_once
@@ -2490,6 +2530,21 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreMkxpZ.a" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreMkxpZ.a" \
   -output "${XCF_DIR}/GalCoreMkxpZ.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreBGI.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreBGI.a" \
+  -output "${XCF_DIR}/GalCoreBGI.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreCatSystem2.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreCatSystem2.a" \
+  -output "${XCF_DIR}/GalCoreCatSystem2.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreArtemis.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreArtemis.a" \
+  -output "${XCF_DIR}/GalCoreArtemis.xcframework"
 
 echo "==> Copying ANGLE Metal XCFrameworks (libEGL.xcframework & libGLESv2.xcframework)"
 cp -R "${WORK_DIR}/src/angle-ios/libEGL.xcframework" "${XCF_DIR}/libEGL.xcframework"
