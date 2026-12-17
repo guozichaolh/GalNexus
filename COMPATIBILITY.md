@@ -15,7 +15,7 @@
 
 ---
 
-## 阵营 B：开源与跨平台主流核心（Phase 2–4 规划）
+## 阵营 B：开源与跨平台主流核心（Phase 2–4 已完成）
 
 | 引擎 | 拟集成上游核心 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -29,6 +29,10 @@
 > **Phase 3 CI 实测与产物验证记录（commit `aac81d8`）：**
 > - `Build Precompiled Deps`（Run [`49957368004`](https://github.com/guozichaolh/GalNexus/actions/runs/49957368004)，`macos-15-intel`）：`ios-arm64` 与 `ios-arm64-simulator` 双切片全部编译通过并完成 Mach-O 符号局部化审计（`libGalCoreABI.a` `strong_exported=44`，`libGalCoreONS.a`/`libGalCoreVNDS.a`/`libGalCoreKiriKiri.a` 均为 `strong_exported=1, weak_runtime=0`），产出含 `GalCoreKiriKiri.xcframework` 在内的预编译包。
 > - `Build Unsigned IPA`（Run [`49958483397`](https://github.com/guozichaolh/GalNexus/actions/runs/49958483397)，`macos-26` / Xcode 26.6 / iOS 26.5 Simulator）：XcodeGen 生成成功；`GalNexusUnitTests` **17/17 全部通过**（含 `testPhase3KiriKiriCoreRegistered`、`testMultiEngineFiveSwitchZeroLeak`、`testWAMRXP3DecryptBufferTransform`、`testAPKSmartHijackAndTier3Classification`）；Release `iphoneos arm64` 编译链接成功，产出 [`GalNexus-Phase3-unsigned.ipa`](https://github.com/guozichaolh/GalNexus/actions/runs/49958483397)（ZIP Artifact `GalNexus-Phase3-unsigned-ipa` `7,863,772` bytes；`.ipa` 文件 `7.5M`，SHA256 `1f9543479c451b990fdbe5eddfafd3e142d9e26cdb3d0bc59b68f108cc50915c`）。
+>
+> **Phase 4 CI 实测与产物验证记录（commit `ea96db5`）：**
+> - `Build Precompiled Deps`（Run [`49998836197`](https://github.com/guozichaolh/GalNexus/actions/runs/49998836197)，`macos-15-intel`，`DEPS_HASH=358e1b6c1a4961f1`）：`ios-arm64` 与 `ios-arm64-simulator` 双切片完成 OpenSSL `3.5.10` / HarfBuzz `10.4.0` / FriBidi `1.0.18` / CPython `3.12.8`（含静态 `_posixsubprocess`）与 64 个 Ren'Py/`pygame_sdl2` Cython 模块交叉编译，双切片通过 Phase 4 平台与符号局部化审计（`libGalCoreABI.a` `strong_exported=44`，`libGalCoreONS.a`/`libGalCoreVNDS.a`/`libGalCoreKiriKiri.a`/`libGalCoreRenPy.a` 均为 `strong_exported=1, weak_runtime=0`），打包 `renpy_runtime.zip`（`6.97 MB, 1378 files`，含 `_scproxy.py` 及 14 个纯 Python 运行时依赖）及 `GalNexus-Deps-ios-arm64.tar.gz`（`54M`）。
+> - `Build Unsigned IPA`（Run [`50002596553`](https://github.com/guozichaolh/GalNexus/actions/runs/50002596553)，`macos-26` / Xcode `26.6` / iOS `26.5` Simulator `iPhone 17 Pro`）：XcodeGen 生成成功；`GalNexusUnitTests` **19/19 全部通过**（含 `testPhase4RenPyCoreRegistered`、`testRenPyEmbeddedPythonPy2CompatAndHighResMemoryPressure`、`testMultiEngineFiveSwitchZeroLeak`、`testAPKSmartHijackAndTier3Classification`）；Release `iphoneos arm64` 编译链接成功，产出 [`GalNexus-Phase4-unsigned.ipa`](https://github.com/guozichaolh/GalNexus/actions/runs/50002596553)（ZIP Artifact `GalNexus-Phase4-unsigned-ipa` `22,628,598` bytes；`.ipa` 文件 `22M`，SHA256 `f955325520489a9da77b1e321a9aed1638f4f8e1f736f8a2dba67f962e10268a`）。
 
 ---
 
@@ -57,7 +61,7 @@
 
 ---
 
-## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–3 KiriKiri 原生已激活）
+## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–4 KiriKiri / Ren'Py 原生已激活）
 - ✅ **Web 套壳 APK (Phase 1)：** 自动流式扫描 `.apk` / `.xapk` 内 `assets/www/js/rmmz_core.js` / `rpg_core.js` / `tyrano/` / `game/config.txt`，直接剥离资源交由本地 `WKWebView` 满帧运行，**不启动任何安卓兼容层**。
 - ✅ **KiriKiri 套壳 APK (Phase 3)：** 导入含有 `assets/*.xp3`、`assets/startup.tjs`、`assets/data/startup.tjs` 或 `libkrkr*.so` / `libtvp*.so` 的安卓 APK 时，自动剥离外层安卓壳直连原生 `GalCoreKiriKiri.xcframework`。
 - ✅ **Ren'Py 套壳 / RAPT APK (Phase 4)：** 导入含有 `assets/renpy/`、`assets/x-game/`、`assets/game/*.rpa|.rpyc` 或 `librenpython.so` 的安卓 APK 时，自动剥离安卓壳并展开 `x-` RAPT 命名空间直连原生 `GalCoreRenPy.xcframework`。
