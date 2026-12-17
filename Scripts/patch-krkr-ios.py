@@ -513,6 +513,49 @@ def patch_lpng(krkr_dir: Path) -> None:
     p.write_text(f"{marker}\n" + text, encoding="utf-8")
 
 
+def patch_faudio(krkr_dir: Path) -> None:
+    """Align #pragma pack(1) static curve structs in FAudio for Xcode 26 ld (FAudio#362)."""
+    marker = "/* GALNEXUS_KRKR_FAUDIO_PATCHED */"
+    specs = (
+        (
+            krkr_dir / "external" / "FAudio" / "src" / "F3DAudio.c",
+            (
+                (
+                    "static F3DAUDIO_DISTANCE_CURVE_POINT name##Points[2] =",
+                    "static F3DAUDIO_DISTANCE_CURVE_POINT __attribute__((aligned(4))) name##Points[2] =",
+                ),
+                (
+                    "static F3DAUDIO_DISTANCE_CURVE name##Default =",
+                    "static F3DAUDIO_DISTANCE_CURVE __attribute__((aligned(8))) name##Default =",
+                ),
+            ),
+        ),
+        (
+            krkr_dir / "external" / "FAudio" / "src" / "FACT3D.c",
+            (
+                (
+                    "static F3DAUDIO_DISTANCE_CURVE_POINT DefaultCurvePoints[2] =",
+                    "static F3DAUDIO_DISTANCE_CURVE_POINT __attribute__((aligned(4))) DefaultCurvePoints[2] =",
+                ),
+                (
+                    "static F3DAUDIO_DISTANCE_CURVE DefaultCurve =",
+                    "static F3DAUDIO_DISTANCE_CURVE __attribute__((aligned(8))) DefaultCurve =",
+                ),
+            ),
+        ),
+    )
+
+    for path, replacements in specs:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if marker in text:
+            continue
+        for old_str, new_str in replacements:
+            if old_str not in text:
+                raise RuntimeError(f"Expected FAudio alignment anchor not found in {path.name}: {old_str!r}")
+            text = text.replace(old_str, new_str, 1)
+        path.write_text(f"{marker}\n" + text, encoding="utf-8")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         print("Usage: patch-krkr-ios.py <krkrsdl2-src-dir>", file=sys.stderr)
@@ -528,6 +571,7 @@ def main() -> None:
     patch_video_overlay(krkr_dir)
     patch_freetype(krkr_dir)
     patch_lpng(krkr_dir)
+    patch_faudio(krkr_dir)
     print(f"[OK] Patched krkrsdl2 for iOS at {krkr_dir}")
 
 
