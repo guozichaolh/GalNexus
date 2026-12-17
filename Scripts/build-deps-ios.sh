@@ -816,13 +816,19 @@ build_phase4_thirdparty_for_slice() {
   local bdir="$4"
   local p4_stage="${bdir}/p4_stage"
 
+  local p4_cache_ok=0
   if [[ -n "${TP_P4_CACHE_DIR}" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libssl.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libcrypto.a" \
      && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libharfbuzz.a" \
-     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]] \
-     && xcrun nm "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" 2>/dev/null | grep -q 'PyInit_zlib'; then
+     && -f "${TP_P4_CACHE_DIR}/${slice_name}/lib/libfribidi.a" ]]; then
+    xcrun nm "${TP_P4_CACHE_DIR}/${slice_name}/lib/libpython3.12.a" > "${bdir}/cached_py_nm.txt" 2>/dev/null || true
+    if grep -q 'PyInit_zlib' "${bdir}/cached_py_nm.txt"; then
+      p4_cache_ok=1
+    fi
+  fi
+  if [[ "${p4_cache_ok}" -eq 1 ]]; then
     echo "========================================"
     echo "Restoring cached Phase 4 sysroot for ${slice_name}"
     echo "========================================"
@@ -1006,11 +1012,10 @@ PY
         "${py_bdir}/Modules/expat/libexpat.a" \
         "${py_bdir}/Modules/_hacl/libHacl_Hash_SHA2.a"
       mv -f "${py_bdir}/libpython3.12.merged.a" "${py_bdir}/libpython3.12.a"
-      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit_zlib' || { echo "ERROR: PyInit_zlib missing from libpython3.12.a" >&2; exit 1; }
-      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit__ssl' || { echo "ERROR: PyInit__ssl missing from libpython3.12.a" >&2; exit 1; }
-      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit_pyexpat' || { echo "ERROR: PyInit_pyexpat missing from libpython3.12.a" >&2; exit 1; }
-      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'XML_ParserCreate' || { echo "ERROR: XML_ParserCreate missing from libpython3.12.a" >&2; exit 1; }
-      xcrun nm "${py_bdir}/libpython3.12.a" | grep -q 'PyInit__sha2' || { echo "ERROR: PyInit__sha2 missing from libpython3.12.a" >&2; exit 1; }
+      xcrun nm "${py_bdir}/libpython3.12.a" > "${py_bdir}/libpython3.12.nm.txt"
+      for req_sym in PyInit_zlib PyInit__ssl PyInit_pyexpat XML_ParserCreate PyInit__sha2; do
+        grep -q "${req_sym}" "${py_bdir}/libpython3.12.nm.txt" || { echo "ERROR: ${req_sym} missing from libpython3.12.a" >&2; exit 1; }
+      done
       mkdir -p "${p4_stage}/include/python3.12" "${p4_stage}/lib"
       cp -f "${py_bdir}/libpython3.12.a" "${p4_stage}/lib/"
       cp -R "${WORK_DIR}/src/cpython/Include/." "${p4_stage}/include/python3.12/"
