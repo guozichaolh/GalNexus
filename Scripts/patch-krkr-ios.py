@@ -498,6 +498,22 @@ def patch_freetype(krkr_dir: Path) -> None:
     p.write_text(f"{marker}\n" + text, encoding="utf-8")
 
 
+def patch_lpng(krkr_dir: Path) -> None:
+    """Use <math.h> instead of Carbon <fp.h> when TARGET_OS_MAC is set by Apple SDKs."""
+    p = krkr_dir / "external" / "krkrz" / "external" / "lpng" / "pngpriv.h"
+    text = p.read_text(encoding="utf-8", errors="replace")
+    marker = "/* GALNEXUS_KRKR_LPNG_PATCHED */"
+    if marker in text:
+        return
+
+    old_guard = "defined(THINK_C) || defined(__SC__) || defined(TARGET_OS_MAC)"
+    new_guard = "defined(THINK_C) || defined(__SC__) || (defined(TARGET_OS_MAC) && !defined(__APPLE__))"
+    if old_guard not in text:
+        raise RuntimeError("Expected TARGET_OS_MAC <fp.h> guard not found in lpng/pngpriv.h")
+    text = text.replace(old_guard, new_guard, 1)
+    p.write_text(f"{marker}\n" + text, encoding="utf-8")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         print("Usage: patch-krkr-ios.py <krkrsdl2-src-dir>", file=sys.stderr)
@@ -512,6 +528,7 @@ def main() -> None:
     patch_plugin_impl(krkr_dir)
     patch_video_overlay(krkr_dir)
     patch_freetype(krkr_dir)
+    patch_lpng(krkr_dir)
     print(f"[OK] Patched krkrsdl2 for iOS at {krkr_dir}")
 
 
