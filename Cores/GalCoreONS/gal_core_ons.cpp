@@ -25,6 +25,7 @@
 #include <vector>
 
 /* Global state expected by upstream OnscripterYuri translation units (hidden visibility). */
+ONScripter ons;
 Coding2UTF16 *coding2utf16 = nullptr;
 std::string g_stdoutpath = "ons_stdout.txt";
 std::string g_stderrpath = "ons_stderr.txt";

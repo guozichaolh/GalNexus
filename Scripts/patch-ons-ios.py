@@ -66,6 +66,20 @@ def main() -> None:
             text = text.replace(old_avi_else, new_avi_else, 1)
         snd_cpp.write_text(text, encoding="utf-8")
 
+    ons_cpp = ons_src / "ONScripter.cpp"
+    octxt = ons_cpp.read_text(encoding="utf-8", errors="replace")
+    tex_marker = "/* GALNEXUS_ONS_DEFAULT_TEXFMT */"
+    if tex_marker not in octxt:
+        anchor = "    is_script_read = false;\n"
+        if anchor not in octxt:
+            raise RuntimeError("Expected ONScripter ctor anchor not found in ONScripter.cpp")
+        octxt = octxt.replace(
+            anchor,
+            anchor + f"    {tex_marker}\n    texture_format = SDL_PIXELFORMAT_ARGB8888;\n",
+            1,
+        )
+        ons_cpp.write_text(octxt, encoding="utf-8")
+
     patch_exit_traps(ons_src)
     print(f"[OK] Patched OnscripterYuri for iOS (exit trap + FFmpeg video) at {ons_dir}")
 
