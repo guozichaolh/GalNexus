@@ -65,12 +65,30 @@ init_krkr_submodules() {
   local krkr_dir="${WORK_DIR}/src/krkrsdl2"
   local subs=("external/krkrz" "external/simde" "external/FAudio")
   for sub in "${subs[@]}"; do
-    if [[ -n "$(ls -A "${krkr_dir}/${sub}" 2>/dev/null)" ]]; then
-      continue
+    if [[ ! -f "${krkr_dir}/${sub}/.git" && ! -d "${krkr_dir}/${sub}/.git" ]]; then
+      echo "==> Initializing krkrsdl2 submodule ${sub}"
+      git -C "${krkr_dir}" submodule update --init --depth 1 "${sub}" 2>/dev/null || \
+        git -C "${krkr_dir}" submodule update --init "${sub}"
     fi
-    echo "==> Initializing krkrsdl2 submodule ${sub}"
-    git -C "${krkr_dir}" submodule update --init --depth 1 "${sub}" 2>/dev/null || \
-      git -C "${krkr_dir}" submodule update --init "${sub}"
+  done
+
+  local krkrz_dir="${krkr_dir}/external/krkrz"
+  local zsubs=(
+    "external/freetype"
+    "external/libjpeg-turbo"
+    "external/lpng"
+    "external/onig"
+    "external/jxrlib"
+    "external/libogg"
+    "external/opus"
+    "external/opusfile"
+  )
+  for zsub in "${zsubs[@]}"; do
+    if [[ ! -f "${krkrz_dir}/${zsub}/.git" && ! -d "${krkrz_dir}/${zsub}/.git" ]]; then
+      echo "==> Initializing krkrz submodule ${zsub}"
+      git -C "${krkrz_dir}" submodule update --init --depth 1 "${zsub}" 2>/dev/null || \
+        git -C "${krkrz_dir}" submodule update --init "${zsub}"
+    fi
   done
 }
 
