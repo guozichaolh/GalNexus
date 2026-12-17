@@ -270,6 +270,8 @@ final class CoreABITests: XCTestCase {
         XCTAssertEqual(gal_core_reallive_register(), GAL_OK)
         XCTAssertEqual(gal_core_xsystem35_register(), GAL_OK)
         XCTAssertEqual(gal_core_easyrpg_register(), GAL_OK)
+        XCTAssertEqual(gal_core_xsystem4_register(), GAL_OK)
+        XCTAssertEqual(gal_core_mkxpz_register(), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
@@ -287,6 +289,8 @@ final class CoreABITests: XCTestCase {
             "galnexus.rlvm",
             "galnexus.xsystem35",
             "galnexus.easyrpg",
+            "galnexus.xsystem4",
+            "galnexus.mkxp_z",
             "galnexus.krkrsdl2"
         ]
         for coreID in sequence {
@@ -606,6 +610,151 @@ final class CoreABITests: XCTestCase {
             XCTAssertEqual(surf.width, expW)
             XCTAssertEqual(surf.height, expH)
             XCTAssertEqual(surf.pixel_format, expFmt)
+            XCTAssertNotNil(surf.pixel_buffer)
+
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+        }
+    }
+
+    func testPhase5BCoresRegistered() {
+        XCTAssertEqual(gal_core_xsystem4_register(), GAL_OK)
+        XCTAssertEqual(gal_core_mkxpz_register(), GAL_OK)
+
+        let sys4Desc = gal_core_find_descriptor("galnexus.xsystem4")
+        XCTAssertNotNil(sys4Desc)
+        XCTAssertEqual(sys4Desc?.pointee.engine_id, GAL_ENGINE_ALICESOFT_SYS4)
+        XCTAssertTrue(sys4Desc?.pointee.supports_savestates == true)
+        XCTAssertTrue(sys4Desc?.pointee.supports_text_hook == true)
+
+        let mkxpDesc = gal_core_find_descriptor("galnexus.mkxp_z")
+        XCTAssertNotNil(mkxpDesc)
+        XCTAssertEqual(mkxpDesc?.pointee.engine_id, GAL_ENGINE_RPGMAKER_XP_VX_VXA)
+        XCTAssertEqual(mkxpDesc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_RUBY_YJIT)
+        XCTAssertTrue(mkxpDesc?.pointee.supports_savestates == true)
+        XCTAssertTrue(mkxpDesc?.pointee.supports_text_hook == true)
+    }
+
+    func testPhase5BXSystem4ANGLEMetalGLES3Selftest() throws {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalXSys4Test-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        XCTAssertEqual(gal_core_xsystem4_register(), GAL_OK)
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+        }
+        let box = CaptureBox()
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.texture_cache_limit_mb = 384
+        cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+        cfg.text_hook_cb = { _, text, rawUD in
+            guard let rawUD, let text else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
+        }
+
+        var handle: OpaquePointer?
+        let initRC = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                cfg.save_dir_path = cSave
+                cfg.cache_dir_path = cCache
+                return "galnexus.xsystem4".withCString { gal_core_init($0, &cfg, &handle) }
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+        defer { gal_core_teardown(&handle) }
+
+        let loadRC = "__selftest__".withCString { cRoot in
+            "selftest".withCString { cEntry in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cRoot
+                launch.entry_file_path = cEntry
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK)
+        XCTAssertTrue(box.hookedTexts.contains("XSystem4 ANGLE GLES3 Ready"), "Captured texts: \(box.hookedTexts)")
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+        XCTAssertEqual(surf.width, 320)
+        XCTAssertEqual(surf.height, 240)
+        XCTAssertEqual(surf.pixel_format, GAL_PIXEL_FORMAT_RGBA8888)
+        XCTAssertNotNil(surf.pixel_buffer)
+    }
+
+    func testPhase5BMkxpZRubyAndANGLESelftest() throws {
+        _ = GalCoreBridge.self
+        let candidates: [Bundle] = [Bundle.main, Bundle(for: GalCoreBridge.self)]
+        for bundle in candidates {
+            if let zipURL = bundle.url(forResource: "ruby_stdlib", withExtension: "zip") {
+                setenv("GALNEXUS_RUBY_STDLIB_ZIP", zipURL.path, 1)
+                break
+            }
+        }
+        XCTAssertEqual(gal_core_mkxpz_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalMkxpZTest-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+        }
+
+        // Run two consecutive init -> selftest -> teardown cycles to prove persistent Ruby 3.3 VM executor reuse.
+        for round in 0..<2 {
+            let box = CaptureBox()
+            var cfg = gal_core_init_config_t()
+            cfg.abi_version = GAL_CORE_ABI_VERSION
+            cfg.jit_available = false
+            cfg.jit_enabled = false
+            cfg.jit_code_cache_limit_mb = 32
+            cfg.texture_cache_limit_mb = 384
+            cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+            cfg.text_hook_cb = { _, text, rawUD in
+                guard let rawUD, let text else { return }
+                Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
+            }
+
+            var handle: OpaquePointer?
+            let initRC = saveDir.path.withCString { cSave in
+                cacheDir.path.withCString { cCache in
+                    cfg.save_dir_path = cSave
+                    cfg.cache_dir_path = cCache
+                    return "galnexus.mkxp_z".withCString { gal_core_init($0, &cfg, &handle) }
+                }
+            }
+            XCTAssertEqual(initRC, GAL_OK, "Failed mkxp-z init on round \(round)")
+            XCTAssertNotNil(handle)
+
+            let loadRC = "__selftest__".withCString { cRoot in
+                "selftest".withCString { cEntry in
+                    var launch = gal_game_launch_params_t()
+                    launch.game_root_path = cRoot
+                    launch.entry_file_path = cEntry
+                    return gal_core_load_game(handle, &launch)
+                }
+            }
+            XCTAssertEqual(loadRC, GAL_OK, "Failed mkxp-z selftest on round \(round)")
+            XCTAssertTrue(box.hookedTexts.contains("mkxp-z Ruby 3.3 Ready"), "Missing mkxp-z selftest text on round \(round): \(box.hookedTexts)")
+
+            var surf = gal_video_surface_t()
+            XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+            XCTAssertEqual(surf.width, 544)
+            XCTAssertEqual(surf.height, 416)
+            XCTAssertEqual(surf.pixel_format, GAL_PIXEL_FORMAT_RGBA8888)
             XCTAssertNotNil(surf.pixel_buffer)
 
             gal_core_teardown(&handle)

@@ -96,15 +96,15 @@
     },
     {
       "name": "ANGLE",
-      "repo": "https://github.com/google/angle.git",
-      "ref": "17d7819745fb",
-      "ref_type": "commit",
-      "fallback_repo": "https://github.com/kakashidinho/metalangle.git",
-      "fallback_ref": "ec925142edeb",
+      "repo": "https://github.com/jm2/angle-ios/releases/download/angle-2026-12-11-f324db16/angle-ios-angle-2026-12-11-f324db16.tar.gz",
+      "ref": "angle-2026-12-11-f324db16",
+      "commit": "f324db16e60a154bd9e925441f7e7748b9ae7747",
+      "sha256": "9710d2edac10cc6a0accc29ea66c18239f2db72c77e1aae7daff21f0af226e30",
+      "ref_type": "tarball",
       "license": "BSD-3-Clause",
-      "phase": 3,
-      "build_system": "gn_ninja",
-      "role": "OpenGL ES 2.0/3.0 to Metal translation layer for KiriKiri2/Z & mkxp-z"
+      "phase": 5,
+      "build_system": "prebuilt_xcframework",
+      "role": "OpenGL ES 2.0/3.0 to Metal translation layer (libEGL + libGLESv2) for xsystem4, mkxp-z & KiriKiriZ"
     },
     {
       "name": "FFmpeg",
@@ -301,6 +301,86 @@
       "phase": 5,
       "build_system": "autoconf_make",
       "role": "Unicode normalization & legacy CJK transcoding for EasyRPG/liblcf & mkxp-z"
+    },
+    {
+      "name": "cglm",
+      "repo": "https://github.com/recp/cglm.git",
+      "ref": "v0.9.6",
+      "ref_type": "tag",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "Highly optimized OpenGL/GLES math library for AliceSoft System 4.x (xsystem4)"
+    },
+    {
+      "name": "libffi",
+      "repo": "https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz",
+      "ref": "v3.5.2",
+      "ref_type": "tarball",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "autoconf_make",
+      "role": "Foreign function interface for xsystem4 HLL dispatch & mkxp-z MiniFFI"
+    },
+    {
+      "name": "physfs",
+      "repo": "https://github.com/icculus/physfs.git",
+      "ref": "release-3.2.0",
+      "ref_type": "tag",
+      "license": "Zlib",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "Archive & virtual filesystem layer for mkxp-z"
+    },
+    {
+      "name": "openal-soft",
+      "repo": "https://github.com/kcat/openal-soft.git",
+      "ref": "1.24.3",
+      "ref_type": "tag",
+      "license": "LGPL-2.0-or-later",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "Software OpenAL audio mixer routed through GalNexus SDL2 pull-audio for mkxp-z"
+    },
+    {
+      "name": "SDL2_sound",
+      "repo": "https://github.com/icculus/SDL_sound/releases/download/v2.0.4/SDL2_sound-2.0.4.tar.gz",
+      "ref": "v2.0.4",
+      "ref_type": "tarball",
+      "license": "Zlib",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "Multi-format audio decoding backend for mkxp-z"
+    },
+    {
+      "name": "libtheora",
+      "repo": "https://github.com/xiph/theora.git",
+      "ref": "v1.2.0",
+      "ref_type": "tag",
+      "license": "BSD-3-Clause",
+      "phase": 5,
+      "build_system": "clang_static",
+      "role": "Ogg Theora video decoder for mkxp-z Graphics.play_movie"
+    },
+    {
+      "name": "theoraplay",
+      "repo": "https://github.com/icculus/theoraplay.git",
+      "ref": "ec1aad1ee43592f216946cdc03b1ee4c4e1e2e59",
+      "ref_type": "commit",
+      "license": "Zlib",
+      "phase": 5,
+      "build_system": "clang_static",
+      "role": "Threaded Theora/Vorbis video stream wrapper for mkxp-z"
+    },
+    {
+      "name": "libyaml",
+      "repo": "https://github.com/yaml/libyaml.git",
+      "ref": "0.2.5",
+      "ref_type": "tag",
+      "license": "MIT",
+      "phase": 5,
+      "build_system": "cmake",
+      "role": "YAML parser dependency for Ruby 3.3 psych stdlib in mkxp-z"
     }
   ],
   "engines": [
@@ -501,9 +581,15 @@
       "phase": 5,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/nunuhara/xsystem4.git",
-      "ref": "5977ad9ddef2",
+      "ref": "f872db675204d0ac96224e5ebad7bcdd0763ae17",
       "license": "GPL-2.0-or-later",
       "companion_repos": [
+        {
+          "name": "libsys4",
+          "repo": "https://github.com/nunuhara/libsys4.git",
+          "ref": "5fdced55735778bb5d5856041930dbbc70daba2d",
+          "license": "GPL-2.0-or-later"
+        },
         {
           "name": "xsystem35-sdl2",
           "repo": "https://github.com/nunuhara/xsystem35-sdl2.git",
@@ -537,14 +623,15 @@
       "phase": 5,
       "integration": "galcoreabi_xcframework",
       "upstream_reference": "https://github.com/mkxp-z/mkxp-z.git",
-      "ref": "v2.4.2",
-      "commit": "a8f9d9ee3310",
+      "ref": "a8f9d9ee331034b7778d0f6c3a5603de8b87388f",
+      "branch": "dev",
       "license": "GPL-2.0-or-later",
       "companion_repos": [
         {
           "name": "ruby",
-          "repo": "https://github.com/ruby/ruby.git",
-          "ref": "master",
+          "repo": "https://cache.ruby-lang.org/pub/ruby/3.3/ruby-3.3.7.tar.xz",
+          "ref": "3.3.7",
+          "ref_type": "tarball",
           "license": "Ruby OR BSD-2-Clause"
         }
       ]

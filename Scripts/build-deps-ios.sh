@@ -9,12 +9,30 @@ XCF_DIR="${PREBUILT_DIR}/xcframeworks"
 TP_CACHE_DIR="${GAL_THIRDPARTY_CACHE_DIR:-}"
 TP_P4_CACHE_DIR="${GAL_THIRDPARTY_P4_CACHE_DIR:-}"
 TP_P5_CACHE_DIR="${GAL_THIRDPARTY_P5_CACHE_DIR:-}"
+TP_P5B_CACHE_DIR="${GAL_THIRDPARTY_P5B_CACHE_DIR:-}"
 
 rm -rf "${PREBUILT_DIR}"
 mkdir -p "${WORK_DIR}/src" "${XCF_DIR}" "${PREBUILT_DIR}/resources"
 
 NCPU="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 HOST_ARCH="$(uname -m)"
+HOST_TRIPLE="${HOST_ARCH}-apple-darwin$(uname -r)"
+
+retry_cmd() {
+  local attempt=1
+  local max_attempts=5
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [[ "${attempt}" -ge "${max_attempts}" ]]; then
+      return 1
+    fi
+    echo "WARNING: command failed (attempt ${attempt}/${max_attempts}), retrying..." >&2
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+}
 
 clone_dep() {
   local name="$1"
@@ -26,11 +44,12 @@ clone_dep() {
     return
   fi
   echo "==> Fetching ${name} (${url} @ ${ref})"
+  rm -rf "${dest}"
   git init -q "${dest}"
   git -C "${dest}" remote add origin "${url}"
-  if ! git -C "${dest}" fetch --depth 1 origin "${ref}" 2>/dev/null; then
+  if ! retry_cmd git -C "${dest}" fetch --depth 1 origin "${ref}" 2>/dev/null; then
     rm -rf "${dest}"
-    git clone -q "${url}" "${dest}"
+    retry_cmd git clone -q "${url}" "${dest}"
     git -C "${dest}" checkout -q "${ref}"
   else
     git -C "${dest}" checkout -q FETCH_HEAD
@@ -48,7 +67,8 @@ shared_targets = {
     "SDL2", "SDL2_image", "SDL2_ttf", "SDL2_mixer",
     "LuaJIT", "WAMR", "FFmpeg",
     "openssl", "harfbuzz",
-    "fmt", "expat", "inih", "libsndfile", "icu"
+    "fmt", "expat", "inih", "libsndfile", "icu",
+    "cglm", "physfs", "openal-soft", "libtheora", "theoraplay", "libyaml"
 }
 for item in data["shared_dependencies"]:
     if item["name"] in shared_targets and item.get("ref_type") != "tarball":
@@ -56,7 +76,7 @@ for item in data["shared_dependencies"]:
         print(item["repo"])
         print(item["ref"])
 
-engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2", "renpy"}
+engine_targets = {"onscripter_yuri", "vnds", "krkrsdl2", "renpy", "mkxp_z"}
 seen_repos = set()
 for eng in data["engines"]:
     eid = eng["id"]
@@ -76,9 +96,12 @@ for eng in data["engines"]:
             print(eng["upstream_reference"])
             print(eng["ref"])
     elif eid == "alicesoft_system":
+        print("xsystem4")
+        print(eng["upstream_reference"])
+        print(eng["ref"])
         for comp in eng.get("companion_repos", []):
-            if comp.get("name") == "xsystem35-sdl2":
-                print("xsystem35-sdl2")
+            if comp.get("name") in {"xsystem35-sdl2", "libsys4"}:
+                print(comp["name"])
                 print(comp["repo"])
                 print(comp["ref"])
     elif eid == "easyrpg":
@@ -105,11 +128,17 @@ fetch_tarball_dep() {
   url="$(python3 - "$MANIFEST" "$name" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+target = sys.argv[2]
 for item in data["shared_dependencies"]:
-    if item["name"] == sys.argv[2]:
+    if item["name"] == target:
         print(item["repo"])
         sys.exit(0)
-raise SystemExit(f"Tarball dependency not found: {sys.argv[2]}")
+for eng in data["engines"]:
+    for comp in eng.get("companion_repos", []):
+        if comp.get("name") == target:
+            print(comp["repo"])
+            sys.exit(0)
+raise SystemExit(f"Tarball dependency not found: {target}")
 PY
 )"
   echo "==> Fetching tarball ${name} (${url})"
@@ -124,9 +153,49 @@ PY
     tmp_tar="${WORK_DIR}/${name}.tar.xz"
     tar_flag="-xJf"
   fi
-  curl -fsSL -L "${url}" -o "${tmp_tar}"
+  retry_cmd curl -fsSL -L -C - "${url}" -o "${tmp_tar}"
   tar "${tar_flag}" "${tmp_tar}" --strip-components=1 -C "${dest}"
   rm -f "${tmp_tar}"
+}
+
+fetch_angle_ios() {
+  local angle_root="${WORK_DIR}/src/angle-ios"
+  if [[ -d "${angle_root}/libEGL.xcframework" && -d "${angle_root}/libGLESv2.xcframework" && -f "${angle_root}/include/EGL/egl.h" ]]; then
+    echo "==> Using existing ANGLE iOS prebuilt frameworks"
+    return
+  fi
+  local info
+  info="$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in data["shared_dependencies"]:
+    if item["name"] == "ANGLE":
+        print(item["repo"])
+        print(item["sha256"])
+        sys.exit(0)
+raise SystemExit("ANGLE entry missing from manifest")
+PY
+)"
+  local url expected_sha
+  url="$(echo "${info}" | sed -n '1p')"
+  expected_sha="$(echo "${info}" | sed -n '2p')"
+  local tmp_tar="${WORK_DIR}/angle-ios.tar.gz"
+  echo "==> Fetching ANGLE Metal iOS binaries (${url})"
+  retry_cmd curl -fsSL -L -C - "${url}" -o "${tmp_tar}"
+  local actual_sha
+  actual_sha="$(shasum -a 256 "${tmp_tar}" | awk '{print $1}')"
+  if [[ "${actual_sha}" != "${expected_sha}" ]]; then
+    echo "ERROR: ANGLE iOS SHA256 mismatch (expected ${expected_sha}, got ${actual_sha})" >&2
+    rm -f "${tmp_tar}"
+    exit 1
+  fi
+  rm -rf "${angle_root}"
+  mkdir -p "${angle_root}"
+  tar -xzf "${tmp_tar}" --strip-components=1 -C "${angle_root}"
+  rm -f "${tmp_tar}"
+  test -d "${angle_root}/libEGL.xcframework"
+  test -d "${angle_root}/libGLESv2.xcframework"
+  test -f "${angle_root}/include/EGL/eglext_angle.h"
 }
 
 fetch_icu_data_zip() {
@@ -222,8 +291,12 @@ done < <(read_manifest_sources)
 
 init_krkr_submodules
 init_easyrpg_submodules
+fetch_angle_ios
 fetch_tarball_dep "fribidi" "configure"
 fetch_tarball_dep "pixman" "meson.options"
+fetch_tarball_dep "libffi" "configure"
+fetch_tarball_dep "SDL2_sound" "CMakeLists.txt"
+fetch_tarball_dep "ruby" "configure"
 fetch_icu_data_zip
 
 echo "==> Applying GalNexus iOS compatibility patches to upstream sources"
@@ -235,6 +308,10 @@ python3 "${ROOT_DIR}/Scripts/patch-krkr-ios.py" "${WORK_DIR}/src/krkrsdl2"
 python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" "${WORK_DIR}/src/cpython"
 python3 "${ROOT_DIR}/Scripts/patch-renpy-ios.py" "${WORK_DIR}/src/pygame_sdl2" "${WORK_DIR}/src/renpy"
 python3 "${ROOT_DIR}/Scripts/patch-xsystem35-ios.py" "${WORK_DIR}/src/xsystem35-sdl2"
+python3 "${ROOT_DIR}/Scripts/patch-physfs-ios.py" "${WORK_DIR}/src/physfs"
+python3 "${ROOT_DIR}/Scripts/patch-ruby-ios.py" "${WORK_DIR}/src/ruby"
+python3 "${ROOT_DIR}/Scripts/patch-xsystem4-ios.py" "${WORK_DIR}/src/xsystem4" "${WORK_DIR}/src/libsys4"
+python3 "${ROOT_DIR}/Scripts/patch-mkxpz-ios.py" "${WORK_DIR}/src/mkxp_z"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -500,7 +577,14 @@ build_thirdparty_for_slice() {
   local sysroot="$3"
   local bdir="$4"
 
-  if [[ -n "${TP_CACHE_DIR}" && -f "${TP_CACHE_DIR}/${slice_name}/lib/libGalSharedDeps.a" && -d "${TP_CACHE_DIR}/${slice_name}/include/SDL2" ]]; then
+  local nm_bin
+  nm_bin="$(xcrun --sdk "${sdk}" --find nm)"
+
+  if [[ -n "${TP_CACHE_DIR}" \
+     && -f "${TP_CACHE_DIR}/${slice_name}/lib/libGalSharedDeps.a" \
+     && -d "${TP_CACHE_DIR}/${slice_name}/include/SDL2" \
+     && -f "${TP_CACHE_DIR}/${slice_name}/include/EGL/egl.h" ]] \
+     && "${nm_bin}" "${TP_CACHE_DIR}/${slice_name}/lib/libGalSharedDeps.a" | grep -q 'eglGetPlatformDisplay'; then
     echo "========================================"
     echo "Restoring cached third-party sysroot for ${slice_name}"
     echo "========================================"
@@ -712,7 +796,15 @@ build_thirdparty_for_slice() {
   cmake --build "${bdir}/opus" -j "${NCPU}"
   cmake --install "${bdir}/opus"
 
-  # ---- Stage 3: SDL2 + Satellites ----
+  # ---- Stage 3: SDL2 (with ANGLE Metal EGL/GLES) + Satellites ----
+  mkdir -p "${sysroot}/include"
+  for angle_hdr_dir in EGL GLES2 GLES3 KHR; do
+    if [[ -d "${WORK_DIR}/src/angle-ios/include/${angle_hdr_dir}" ]]; then
+      rm -rf "${sysroot}/include/${angle_hdr_dir}"
+      cp -R "${WORK_DIR}/src/angle-ios/include/${angle_hdr_dir}" "${sysroot}/include/${angle_hdr_dir}"
+    fi
+  done
+
   cmake -S "${WORK_DIR}/src/SDL2" -B "${bdir}/SDL2" \
     "${common_cmake[@]}" \
     -DSDL_SHARED=OFF \
@@ -720,7 +812,8 @@ build_thirdparty_for_slice() {
     -DSDL_TEST=OFF \
     -DSDL_TESTS=OFF \
     -DSDL_HIDAPI=OFF \
-    -DGALNEXUS_COREABI_INCLUDE="${ROOT_DIR}/CoreABI/include"
+    -DGALNEXUS_COREABI_INCLUDE="${ROOT_DIR}/CoreABI/include" \
+    -DGALNEXUS_ANGLE_INCLUDE="${WORK_DIR}/src/angle-ios/include"
   cmake --build "${bdir}/SDL2" -j "${NCPU}"
   cmake --install "${bdir}/SDL2"
 
@@ -1046,7 +1139,7 @@ build_phase4_thirdparty_for_slice() {
       LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
       "${WORK_DIR}/src/fribidi/configure" \
         --host=aarch64-apple-darwin \
-        --build="${HOST_ARCH}-apple-darwin" \
+        --build="${HOST_TRIPLE}" \
         --prefix="${p4_stage}" \
         --enable-static \
         --disable-shared \
@@ -1093,7 +1186,7 @@ SITE
       LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -L${p4_stage}/lib -L${shim_lib} -L${sysroot}/lib" \
       "${WORK_DIR}/src/cpython/configure" \
         --host=aarch64-apple-darwin \
-        --build="${HOST_ARCH}-apple-darwin" \
+        --build="${HOST_TRIPLE}" \
         --prefix="${p4_stage}" \
         --disable-toolbox-glue \
         --disable-test-modules \
@@ -1394,7 +1487,7 @@ MESON
       LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
       "${WORK_DIR}/src/icu/icu4c/source/configure" \
         --host=aarch64-apple-darwin \
-        --build="${HOST_ARCH}-apple-darwin" \
+        --build="${HOST_TRIPLE}" \
         --with-cross-build="${WORK_DIR}/build/icu-host" \
         --prefix="${p5_stage}" \
         --enable-static \
@@ -1538,6 +1631,481 @@ PY
   mv -f "${sysroot}/lib/libGalSharedDeps.a.phase5" "${sysroot}/lib/libGalSharedDeps.a"
 }
 
+build_phase5b_thirdparty_for_slice() {
+  local sdk="$1"
+  local slice_name="$2"
+  local sysroot="$3"
+  local bdir="$4"
+  local p5b_stage="${bdir}/p5b_stage"
+  local p5b_sysroot="${WORK_DIR}/p5b-sysroot/${slice_name}"
+
+  rm -rf "${p5b_sysroot}"
+  mkdir -p "${p5b_sysroot}/lib" "${p5b_sysroot}/include"
+
+  local p5b_cache_ok=0
+  if [[ -n "${TP_P5B_CACHE_DIR}" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libturbojpeg.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libcglm.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libffi.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libphysfs.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libopenal.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libSDL2_sound.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libtheoradec.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libtheoraplay.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libyaml.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/libruby.3.3-static.a" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/lib/rbconfig.rb" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/include/ruby-3.3.0/ruby.h" \
+     && -f "${TP_P5B_CACHE_DIR}/${slice_name}/include/ruby-3.3.0/aarch64-darwin/ruby/config.h" ]]; then
+    p5b_cache_ok=1
+  fi
+
+  if [[ "${p5b_cache_ok}" -eq 1 ]]; then
+    echo "========================================"
+    echo "Restoring cached Phase 5B sysroot for ${slice_name}"
+    echo "========================================"
+    cp -R "${TP_P5B_CACHE_DIR}/${slice_name}/lib/." "${p5b_sysroot}/lib/"
+    cp -R "${TP_P5B_CACHE_DIR}/${slice_name}/include/." "${p5b_sysroot}/include/"
+  else
+    local sdk_path cc_bin cxx_bin ar_bin ranlib_bin strip_bin nm_bin min_flag
+    local rust_target dep_target_var
+    sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
+    cc_bin="$(xcrun --sdk "${sdk}" --find clang)"
+    cxx_bin="$(xcrun --sdk "${sdk}" --find clang++)"
+    ar_bin="$(xcrun --sdk "${sdk}" --find ar)"
+    ranlib_bin="$(xcrun --sdk "${sdk}" --find ranlib)"
+    strip_bin="$(xcrun --sdk "${sdk}" --find strip)"
+    nm_bin="$(xcrun --sdk "${sdk}" --find nm)"
+    if [[ "${sdk}" == "iphonesimulator" ]]; then
+      min_flag="-mios-simulator-version-min=16.0"
+      rust_target="aarch64-apple-ios-sim"
+      dep_target_var="IPHONESIMULATOR_DEPLOYMENT_TARGET"
+    else
+      min_flag="-miphoneos-version-min=16.0"
+      rust_target="aarch64-apple-ios"
+      dep_target_var="IPHONEOS_DEPLOYMENT_TARGET"
+    fi
+
+    rm -rf "${p5b_stage}"
+    mkdir -p "${p5b_stage}/lib/pkgconfig" "${p5b_stage}/include"
+
+    # Shim root pointing shared deps + SDL2 CMake/pkg-config directly at libGalSharedDeps.a
+    local p5b_shim_root="${bdir}/p5b_shim_root"
+    rm -rf "${p5b_shim_root}"
+    mkdir -p "${p5b_shim_root}/lib/cmake/SDL2" "${p5b_shim_root}/lib/pkgconfig"
+    ln -sf "${sysroot}/include" "${p5b_shim_root}/include"
+    for shim_a in libz.a libssl.a libcrypto.a libogg.a libvorbis.a libvorbisfile.a libSDL2.a libfreetype.a libpng16.a libpng.a libjpeg.a; do
+      if [[ -f "${sysroot}/lib/${shim_a}" ]]; then
+        ln -sf "${sysroot}/lib/${shim_a}" "${p5b_shim_root}/lib/${shim_a}"
+      else
+        ln -sf "${sysroot}/lib/libGalSharedDeps.a" "${p5b_shim_root}/lib/${shim_a}"
+      fi
+    done
+    cat > "${p5b_shim_root}/lib/cmake/SDL2/SDL2Config.cmake" <<CMAKE
+if(NOT TARGET SDL2::SDL2-static)
+  add_library(SDL2::SDL2-static STATIC IMPORTED)
+  set_target_properties(SDL2::SDL2-static PROPERTIES
+    IMPORTED_LOCATION "${p5b_shim_root}/lib/libSDL2.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${sysroot}/include/SDL2;${sysroot}/include"
+  )
+endif()
+if(NOT TARGET SDL2::SDL2)
+  add_library(SDL2::SDL2 ALIAS SDL2::SDL2-static)
+endif()
+set(SDL2_FOUND TRUE)
+set(SDL2_INCLUDE_DIRS "${sysroot}/include/SDL2")
+set(SDL2_LIBRARIES "${p5b_shim_root}/lib/libSDL2.a")
+CMAKE
+    for pc_name in zlib openssl libssl libcrypto ogg vorbis vorbisfile sdl2; do
+      cat > "${p5b_shim_root}/lib/pkgconfig/${pc_name}.pc" <<PC
+prefix=${p5b_shim_root}
+libdir=${p5b_shim_root}/lib
+includedir=${sysroot}/include
+
+Name: ${pc_name}
+Description: GalNexus shared static dependency shim
+Version: 1.0.0
+Libs: -L${p5b_shim_root}/lib -lGalSharedDeps
+Cflags: -I${sysroot}/include -I${sysroot}/include/SDL2
+PC
+    done
+
+    echo "========================================"
+    echo "Building Phase 5B Deps (TurboJPEG, cglm, libffi, PhysFS, OpenAL, SDL2_sound, Theora, YAML, Ruby 3.3+YJIT) for ${slice_name}"
+    echo "========================================"
+
+    local p5b_cmake=(
+      -G Ninja
+      -DCMAKE_SYSTEM_NAME=iOS
+      -DCMAKE_SYSTEM_PROCESSOR=arm64
+      -DCMAKE_OSX_SYSROOT="${sdk}"
+      -DCMAKE_OSX_ARCHITECTURES=arm64
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      -DCMAKE_C_VISIBILITY_PRESET=hidden
+      -DCMAKE_CXX_VISIBILITY_PRESET=hidden
+      -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON
+      -DCMAKE_C_FLAGS="-fno-common"
+      -DCMAKE_CXX_FLAGS="-fno-common"
+      -DCMAKE_INSTALL_PREFIX="${p5b_stage}"
+      -DCMAKE_PREFIX_PATH="${p5b_stage};${p5b_shim_root};${sysroot}"
+      -DCMAKE_FIND_ROOT_PATH="${p5b_stage};${p5b_shim_root};${sysroot}"
+      -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH
+      -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH
+      -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH
+    )
+
+    # 1. libturbojpeg.a (kept isolated from libGalSharedDeps.a to avoid collision with libjpeg.a)
+    cmake -S "${WORK_DIR}/src/libjpeg-turbo" -B "${bdir}/libturbojpeg" \
+      "${p5b_cmake[@]}" \
+      -DCMAKE_INSTALL_PREFIX="${bdir}/tj_install" \
+      -DENABLE_SHARED=OFF \
+      -DENABLE_STATIC=ON \
+      -DWITH_TURBOJPEG=ON
+    cmake --build "${bdir}/libturbojpeg" -j "${NCPU}"
+    cmake --install "${bdir}/libturbojpeg"
+    cp -f "${bdir}/tj_install/lib/libturbojpeg.a" "${p5b_stage}/lib/libturbojpeg.a"
+    cp -f "${bdir}/tj_install/include/turbojpeg.h" "${p5b_stage}/include/turbojpeg.h"
+
+    # 2. cglm
+    cmake -S "${WORK_DIR}/src/cglm" -B "${bdir}/cglm" \
+      "${p5b_cmake[@]}" \
+      -DCGLM_SHARED=OFF \
+      -DCGLM_STATIC=ON \
+      -DCGLM_USE_TEST=OFF
+    cmake --build "${bdir}/cglm" -j "${NCPU}"
+    cmake --install "${bdir}/cglm"
+
+    # 3. libffi
+    local ffi_bdir="${bdir}/libffi"
+    rm -rf "${ffi_bdir}"
+    mkdir -p "${ffi_bdir}"
+    (
+      cd "${ffi_bdir}"
+      unset MACOSX_DEPLOYMENT_TARGET
+      CC="${cc_bin}" \
+      AR="${ar_bin}" \
+      RANLIB="${ranlib_bin}" \
+      CFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -O2 -fvisibility=hidden -fno-common" \
+      LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+      "${WORK_DIR}/src/libffi/configure" \
+        --host=aarch64-apple-darwin \
+        --build="${HOST_TRIPLE}" \
+        --prefix="${p5b_stage}" \
+        --enable-static \
+        --disable-shared \
+        --disable-docs \
+        --disable-multi-os-directory
+      make -j "${NCPU}"
+      make install
+    )
+    find "${p5b_stage}/lib" -maxdepth 4 \( -name "ffi.h" -o -name "ffitarget.h" \) -exec cp -f {} "${p5b_stage}/include/" \;
+
+    # 4. PhysFS
+    cmake -S "${WORK_DIR}/src/physfs" -B "${bdir}/physfs" \
+      "${p5b_cmake[@]}" \
+      -DPHYSFS_BUILD_STATIC=ON \
+      -DPHYSFS_BUILD_SHARED=OFF \
+      -DPHYSFS_BUILD_TEST=OFF \
+      -DPHYSFS_BUILD_DOCS=OFF
+    cmake --build "${bdir}/physfs" -j "${NCPU}"
+    cmake --install "${bdir}/physfs"
+
+    # 5. OpenAL-Soft (SDL2 + Null backends; CoreAudio disabled)
+    cmake -S "${WORK_DIR}/src/openal-soft" -B "${bdir}/openal-soft" \
+      "${p5b_cmake[@]}" \
+      -DLIBTYPE=STATIC \
+      -DALSOFT_UTILS=OFF \
+      -DALSOFT_EXAMPLES=OFF \
+      -DALSOFT_TESTS=OFF \
+      -DALSOFT_INSTALL_CONFIG=OFF \
+      -DALSOFT_INSTALL_HRTF_DATA=OFF \
+      -DALSOFT_INSTALL_AMBDEC_PRESETS=OFF \
+      -DALSOFT_INSTALL_EXAMPLES=OFF \
+      -DALSOFT_INSTALL_UTILS=OFF \
+      -DALSOFT_BACKEND_SDL2=ON \
+      -DALSOFT_REQUIRE_SDL2=ON \
+      -DALSOFT_BACKEND_COREAUDIO=OFF \
+      -DALSOFT_BACKEND_NULL=ON \
+      -DSDL2_INCLUDE_DIR="${sysroot}/include/SDL2" \
+      -DSDL2_LIBRARY="${p5b_shim_root}/lib/libSDL2.a"
+    cmake --build "${bdir}/openal-soft" -j "${NCPU}"
+    cmake --install "${bdir}/openal-soft"
+
+    # 6. SDL2_sound
+    cmake -S "${WORK_DIR}/src/SDL2_sound" -B "${bdir}/SDL2_sound" \
+      "${p5b_cmake[@]}" \
+      -DSDLSOUND_BUILD_SHARED=OFF \
+      -DSDLSOUND_BUILD_STATIC=ON \
+      -DSDLSOUND_BUILD_TEST=OFF \
+      -DSDLSOUND_DECODER_MIDI=OFF \
+      -DSDLSOUND_DECODER_TIMIDITY=OFF \
+      -DSDL2_INCLUDE_DIR="${sysroot}/include/SDL2" \
+      -DSDL2_INCLUDE_DIRS="${sysroot}/include/SDL2" \
+      -DSDL2_LIBRARY="${p5b_shim_root}/lib/libSDL2.a"
+    cmake --build "${bdir}/SDL2_sound" -j "${NCPU}"
+    cmake --install "${bdir}/SDL2_sound"
+    if [[ ! -f "${p5b_stage}/lib/libSDL2_sound.a" && -f "${p5b_stage}/lib/libSDL2_sound-static.a" ]]; then
+      cp -f "${p5b_stage}/lib/libSDL2_sound-static.a" "${p5b_stage}/lib/libSDL2_sound.a"
+    fi
+
+    # 7. libtheoradec (direct static C compile of xiph/theora portable decoder sources)
+    local theora_bdir="${bdir}/libtheoradec"
+    rm -rf "${theora_bdir}"
+    mkdir -p "${theora_bdir}" "${p5b_stage}/include/theora"
+    local theora_srcs=(
+      apiwrapper.c bitpack.c decapiwrapper.c decinfo.c decode.c
+      dequant.c fragment.c huffdec.c idct.c info.c internal.c quant.c state.c
+    )
+    local theora_objs=()
+    for tsrc in "${theora_srcs[@]}"; do
+      "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 \
+        -fvisibility=hidden -fno-common \
+        -I"${WORK_DIR}/src/libtheora/include" \
+        -I"${WORK_DIR}/src/libtheora/lib" \
+        -I"${sysroot}/include" \
+        -c "${WORK_DIR}/src/libtheora/lib/${tsrc}" \
+        -o "${theora_bdir}/${tsrc%.c}.o"
+      theora_objs+=("${theora_bdir}/${tsrc%.c}.o")
+    done
+    rm -f "${p5b_stage}/lib/libtheoradec.a"
+    "${ar_bin}" rcs "${p5b_stage}/lib/libtheoradec.a" "${theora_objs[@]}"
+    "${ranlib_bin}" "${p5b_stage}/lib/libtheoradec.a"
+    cp -R "${WORK_DIR}/src/libtheora/include/theora/." "${p5b_stage}/include/theora/"
+
+    # 8. theoraplay
+    local tp_bdir="${bdir}/theoraplay"
+    rm -rf "${tp_bdir}"
+    mkdir -p "${tp_bdir}"
+    "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 \
+      -fvisibility=hidden -fno-common \
+      -I"${WORK_DIR}/src/theoraplay" \
+      -I"${p5b_stage}/include" \
+      -I"${sysroot}/include" \
+      -c "${WORK_DIR}/src/theoraplay/theoraplay.c" \
+      -o "${tp_bdir}/theoraplay.o"
+    rm -f "${p5b_stage}/lib/libtheoraplay.a"
+    "${ar_bin}" rcs "${p5b_stage}/lib/libtheoraplay.a" "${tp_bdir}/theoraplay.o"
+    "${ranlib_bin}" "${p5b_stage}/lib/libtheoraplay.a"
+    cp -f "${WORK_DIR}/src/theoraplay/theoraplay.h" "${p5b_stage}/include/theoraplay.h"
+
+    # 9. libyaml
+    cmake -S "${WORK_DIR}/src/libyaml" -B "${bdir}/libyaml" \
+      "${p5b_cmake[@]}" \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DBUILD_TESTING=OFF
+    cmake --build "${bdir}/libyaml" -j "${NCPU}"
+    cmake --install "${bdir}/libyaml"
+
+    # 10. Static Ruby 3.3.7 + YJIT (ARM64 iOS)
+    local ruby_bdir="${bdir}/ruby"
+    rm -rf "${ruby_bdir}"
+    mkdir -p "${ruby_bdir}"
+    local rustc_bin
+    rustc_bin="$(command -v rustc)"
+    if [[ -z "${rustc_bin}" ]]; then
+      echo "ERROR: rustc is required to build Ruby 3.3 YJIT for iOS" >&2
+      exit 1
+    fi
+    (
+      cd "${ruby_bdir}"
+      env -u MACOSX_DEPLOYMENT_TARGET \
+        PKG_CONFIG_LIBDIR="${p5b_stage}/lib/pkgconfig:${p5b_shim_root}/lib/pkgconfig" \
+        SDKROOT="${sdk_path}" \
+        "${dep_target_var}=16.0" \
+        CC="${cc_bin} -arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+        CXX="${cxx_bin} -arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+        CPP="${cc_bin} -E -arch arm64 -isysroot ${sdk_path} ${min_flag}" \
+        AR="${ar_bin}" \
+        RANLIB="${ranlib_bin}" \
+        STRIP="${strip_bin}" \
+        NM="${nm_bin}" \
+        RUSTC="${rustc_bin} --target=${rust_target}" \
+        CPPFLAGS="-I${p5b_stage}/include -I${sysroot}/include" \
+        CFLAGS="-O2 -fno-common -fvisibility=hidden -I${p5b_stage}/include -I${sysroot}/include" \
+        LDFLAGS="-arch arm64 -isysroot ${sdk_path} ${min_flag} -L${p5b_stage}/lib -L${p5b_shim_root}/lib" \
+        DLDFLAGS="-L${p5b_stage}/lib -L${p5b_shim_root}/lib" \
+        ac_cv_func_getentropy=no \
+        ac_cv_func_system=no \
+        ac_cv_func_fork=no \
+        ac_cv_func_vfork=no \
+        ac_cv_func_execve=no \
+        ac_cv_func_posix_spawn=no \
+        ac_cv_func_posix_spawnp=no \
+        ac_cv_func_daemon=no \
+        ac_cv_func_getattrlist=no \
+        ac_cv_func_fgetattrlist=no \
+        ac_cv_func_dup3=no \
+        ac_cv_func_pipe2=no \
+        ac_cv_func_setpgrp_void=yes \
+        "${WORK_DIR}/src/ruby/configure" \
+          --host=aarch64-apple-darwin \
+          --build="${HOST_TRIPLE}" \
+          --prefix="${p5b_stage}" \
+          --with-os-version-style=none \
+          --with-coroutine=arm64 \
+          --disable-shared \
+          --enable-static \
+          --enable-install-static-library \
+          --with-static-linked-ext \
+          --disable-install-doc \
+          --disable-dtrace \
+          --without-gmp \
+          --disable-rjit \
+          --enable-yjit \
+          --with-openssl-dir="${p5b_shim_root}" \
+          --with-zlib-dir="${p5b_shim_root}" \
+          --with-libyaml-dir="${p5b_stage}" \
+          --with-libffi-dir="${p5b_stage}" \
+          --with-out-ext=dbm,gdbm,readline,win32,win32ole,syslog,pty,-test- || {
+          echo "=== Ruby config.log errors ===" >&2
+          grep -n -C 4 'error:' "${ruby_bdir}/config.log" | tail -n 80 >&2 || true
+          exit 1
+        }
+
+      env -u MACOSX_DEPLOYMENT_TARGET \
+        PKG_CONFIG_LIBDIR="${p5b_stage}/lib/pkgconfig:${p5b_shim_root}/lib/pkgconfig" \
+        SDKROOT="${sdk_path}" \
+        "${dep_target_var}=16.0" \
+        make -j "${NCPU}" \
+          RUSTC="${rustc_bin} --target=${rust_target}" \
+          libruby.3.3-static.a exts libencs
+      env -u MACOSX_DEPLOYMENT_TARGET \
+        PKG_CONFIG_LIBDIR="${p5b_stage}/lib/pkgconfig:${p5b_shim_root}/lib/pkgconfig" \
+        SDKROOT="${sdk_path}" \
+        "${dep_target_var}=16.0" \
+        make -j "${NCPU}" ext/extinit.o enc/encinit.o 2>/dev/null || true
+
+      "${ar_bin}" d "${ruby_bdir}/libruby.3.3-static.a" main.o dmyext.o 2>/dev/null || true
+      if [[ -f "${ruby_bdir}/enc/encinit.o" ]]; then
+        "${ar_bin}" d "${ruby_bdir}/libruby.3.3-static.a" dmyenc.o 2>/dev/null || true
+      fi
+
+      local ruby_extra_objs=()
+      for obj_cand in "${ruby_bdir}/ext/extinit.o" "${ruby_bdir}/enc/encinit.o"; do
+        if [[ -f "${obj_cand}" ]]; then
+          ruby_extra_objs+=("${obj_cand}")
+        fi
+      done
+      if [[ "${#ruby_extra_objs[@]}" -gt 0 ]]; then
+        rm -f "${ruby_bdir}/libgal_ruby_initobjs.a"
+        "${ar_bin}" rcs "${ruby_bdir}/libgal_ruby_initobjs.a" "${ruby_extra_objs[@]}"
+        "${ranlib_bin}" "${ruby_bdir}/libgal_ruby_initobjs.a"
+      fi
+
+      local ruby_archives=("${ruby_bdir}/libruby.3.3-static.a")
+      if [[ -f "${ruby_bdir}/libgal_ruby_initobjs.a" ]]; then
+        ruby_archives+=("${ruby_bdir}/libgal_ruby_initobjs.a")
+      fi
+      while IFS= read -r a_file; do
+        ruby_archives+=("${a_file}")
+      done < <(find "${ruby_bdir}/ext" "${ruby_bdir}/enc" -name '*.a' 2>/dev/null | sort)
+
+      merge_static_archives "${p5b_stage}/lib/libruby.3.3-static.a" "${bdir}/merge_ruby" "${ruby_archives[@]}"
+
+      "${nm_bin}" "${p5b_stage}/lib/libruby.3.3-static.a" > "${ruby_bdir}/libruby.nm.txt"
+      for req_rsym in _Init_ext _Init_zlib _Init_openssl _Init_psych _rb_yjit_enabled_p; do
+        grep -q "${req_rsym}" "${ruby_bdir}/libruby.nm.txt" || {
+          echo "ERROR: Required Ruby symbol ${req_rsym} missing from libruby.3.3-static.a" >&2
+          exit 1
+        }
+      done
+      if [[ -f "${ruby_bdir}/enc/encinit.o" ]]; then
+        grep -q '_Init_encdb' "${ruby_bdir}/libruby.nm.txt" || {
+          echo "ERROR: _Init_encdb missing from libruby.3.3-static.a" >&2
+          exit 1
+        }
+      fi
+
+      mkdir -p "${p5b_stage}/include/ruby-3.3.0/aarch64-darwin/ruby"
+      cp -R "${WORK_DIR}/src/ruby/include/." "${p5b_stage}/include/ruby-3.3.0/"
+      if [[ -d "${ruby_bdir}/.ext/include/aarch64-darwin" ]]; then
+        cp -R "${ruby_bdir}/.ext/include/aarch64-darwin/." "${p5b_stage}/include/ruby-3.3.0/aarch64-darwin/"
+      elif [[ -d "${ruby_bdir}/.ext/include" ]]; then
+        find "${ruby_bdir}/.ext/include" -mindepth 1 -maxdepth 1 -type d ! -name ruby -exec cp -R {}/. "${p5b_stage}/include/ruby-3.3.0/aarch64-darwin/" \;
+      fi
+      if [[ ! -f "${p5b_stage}/include/ruby-3.3.0/aarch64-darwin/ruby/config.h" ]]; then
+        local found_cfg
+        found_cfg="$(find "${ruby_bdir}" -name 'config.h' -path '*ruby/config.h' | head -n 1 || true)"
+        if [[ -z "${found_cfg}" ]]; then
+          echo "ERROR: ruby/config.h not found after Ruby build" >&2
+          exit 1
+        fi
+        cp -f "${found_cfg}" "${p5b_stage}/include/ruby-3.3.0/aarch64-darwin/ruby/config.h"
+      fi
+      cp -f "${ruby_bdir}/rbconfig.rb" "${p5b_stage}/lib/rbconfig.rb"
+    )
+
+    echo "==> Verifying Phase 5B Mach-O target platforms (${slice_name})"
+    python3 - "${sdk}" \
+      "${p5b_stage}/lib/libturbojpeg.a" \
+      "${p5b_stage}/lib/libcglm.a" \
+      "${p5b_stage}/lib/libffi.a" \
+      "${p5b_stage}/lib/libphysfs.a" \
+      "${p5b_stage}/lib/libopenal.a" \
+      "${p5b_stage}/lib/libSDL2_sound.a" \
+      "${p5b_stage}/lib/libtheoradec.a" \
+      "${p5b_stage}/lib/libtheoraplay.a" \
+      "${p5b_stage}/lib/libyaml.a" \
+      "${p5b_stage}/lib/libruby.3.3-static.a" <<'PY'
+import re, subprocess, sys
+sdk = sys.argv[1]
+allowed = {"2", "IOS"} if sdk == "iphoneos" else {"7", "IOSSIMULATOR"}
+for lib in sys.argv[2:]:
+    out = subprocess.check_output(["xcrun", "otool", "-l", lib], text=True, errors="replace")
+    found = set(re.findall(r"^\s*platform\s+(\S+)", out, flags=re.M))
+    bad = found - allowed
+    if bad:
+        print(f"ERROR: Phase 5B archive {lib} has wrong Mach-O platform(s) {sorted(bad)} for sdk={sdk} (expected {sorted(allowed)})", file=sys.stderr)
+        sys.exit(1)
+print(f"Phase 5B platform audit PASSED for {len(sys.argv)-2} archives ({sdk}).")
+PY
+
+    if [[ -n "${TP_P5B_CACHE_DIR}" ]]; then
+      echo "==> Storing Phase 5B cache snapshot for ${slice_name}"
+      rm -rf "${TP_P5B_CACHE_DIR}/${slice_name}"
+      mkdir -p "${TP_P5B_CACHE_DIR}/${slice_name}/lib" "${TP_P5B_CACHE_DIR}/${slice_name}/include"
+      cp -f \
+        "${p5b_stage}/lib/libturbojpeg.a" \
+        "${p5b_stage}/lib/libcglm.a" \
+        "${p5b_stage}/lib/libffi.a" \
+        "${p5b_stage}/lib/libphysfs.a" \
+        "${p5b_stage}/lib/libopenal.a" \
+        "${p5b_stage}/lib/libSDL2_sound.a" \
+        "${p5b_stage}/lib/libtheoradec.a" \
+        "${p5b_stage}/lib/libtheoraplay.a" \
+        "${p5b_stage}/lib/libyaml.a" \
+        "${p5b_stage}/lib/libruby.3.3-static.a" \
+        "${p5b_stage}/lib/rbconfig.rb" \
+        "${TP_P5B_CACHE_DIR}/${slice_name}/lib/"
+      cp -R "${p5b_stage}/include/." "${TP_P5B_CACHE_DIR}/${slice_name}/include/"
+    fi
+
+    cp -R "${p5b_stage}/lib/." "${p5b_sysroot}/lib/"
+    cp -R "${p5b_stage}/include/." "${p5b_sysroot}/include/"
+  fi
+
+  # Expose cglm, libffi, and turbojpeg headers into main sysroot for GalCoreXSystem4,
+  # while keeping libturbojpeg.a and Ruby/PhysFS/OpenAL/SDL2_sound/theora/yaml strictly isolated.
+  if [[ -d "${p5b_sysroot}/include/cglm" ]]; then
+    rm -rf "${sysroot}/include/cglm"
+    cp -R "${p5b_sysroot}/include/cglm" "${sysroot}/include/cglm"
+  fi
+  for hdr in ffi.h ffitarget.h turbojpeg.h; do
+    if [[ -f "${p5b_sysroot}/include/${hdr}" ]]; then
+      cp -f "${p5b_sysroot}/include/${hdr}" "${sysroot}/include/${hdr}"
+    fi
+  done
+
+  echo "==> Merging Phase 5B shared libs (cglm, libffi) into libGalSharedDeps.a (${slice_name})"
+  merge_static_archives "${sysroot}/lib/libGalSharedDeps.a.phase5b" "${bdir}/merge_p5b_shared" \
+    "${sysroot}/lib/libGalSharedDeps.a" \
+    "${p5b_sysroot}/lib/libcglm.a" \
+    "${p5b_sysroot}/lib/libffi.a"
+  mv -f "${sysroot}/lib/libGalSharedDeps.a.phase5b" "${sysroot}/lib/libGalSharedDeps.a"
+}
+
 build_slice() {
   local sdk="$1"
   local slice_name="$2"
@@ -1550,6 +2118,7 @@ build_slice() {
   build_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
   build_phase4_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
   build_phase5_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
+  build_phase5b_thirdparty_for_slice "${sdk}" "${slice_name}" "${sysroot}" "${bdir}"
 
   local core_cmake=(
     -G Ninja
@@ -1774,6 +2343,37 @@ build_slice() {
     "${bdir}/reallive_c/libgal_reallive_c.a" \
     "${rust_target_dir}/${rust_target}/release/libgal_core_reallive.a"
 
+  # 5B.1: AliceSoft System 4.x (xsystem4 + libsys4 + ANGLE Metal GLES3)
+  local p5b_sysroot="${WORK_DIR}/p5b-sysroot/${slice_name}"
+  cmake -S "${ROOT_DIR}/Cores/GalCoreXSystem4" -B "${bdir}/GalCoreXSystem4" "${core_cmake[@]}" \
+    -DXSYS4_SRC_DIR="${WORK_DIR}/src/xsystem4" \
+    -DLIBSYS4_SRC_DIR="${WORK_DIR}/src/libsys4"
+  cmake --build "${bdir}/GalCoreXSystem4" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreXSystem4"
+
+  merge_static_archives "${sysroot}/lib/libGalCoreXSystem4.a.merged" "${bdir}/merge_xsys4" \
+    "${sysroot}/lib/libGalCoreXSystem4.a" \
+    "${p5b_sysroot}/lib/libturbojpeg.a"
+  mv -f "${sysroot}/lib/libGalCoreXSystem4.a.merged" "${sysroot}/lib/libGalCoreXSystem4.a"
+
+  # 5B.2: RPG Maker XP/VX/VX Ace (mkxp-z + static Ruby 3.3 YJIT + PhysFS + OpenAL + SDL2_sound + Theora)
+  cmake -S "${ROOT_DIR}/Cores/GalCoreMkxpZ" -B "${bdir}/GalCoreMkxpZ" "${core_cmake[@]}" \
+    -DGAL_P5B_SYSROOT="${p5b_sysroot}" \
+    -DMKXPZ_SRC_DIR="${WORK_DIR}/src/mkxp_z"
+  cmake --build "${bdir}/GalCoreMkxpZ" -j "${NCPU}"
+  cmake --install "${bdir}/GalCoreMkxpZ"
+
+  merge_static_archives "${sysroot}/lib/libGalCoreMkxpZ.a.merged" "${bdir}/merge_mkxpz" \
+    "${sysroot}/lib/libGalCoreMkxpZ.a" \
+    "${p5b_sysroot}/lib/libruby.3.3-static.a" \
+    "${p5b_sysroot}/lib/libphysfs.a" \
+    "${p5b_sysroot}/lib/libopenal.a" \
+    "${p5b_sysroot}/lib/libSDL2_sound.a" \
+    "${p5b_sysroot}/lib/libtheoradec.a" \
+    "${p5b_sysroot}/lib/libtheoraplay.a" \
+    "${p5b_sysroot}/lib/libyaml.a"
+  mv -f "${sysroot}/lib/libGalCoreMkxpZ.a.merged" "${sysroot}/lib/libGalCoreMkxpZ.a"
+
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
@@ -1783,6 +2383,8 @@ build_slice() {
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreRealLive.a" "${bdir}/loc_reallive" "_gal_core_reallive_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreXSystem35.a" "${bdir}/loc_xsys35" "_gal_core_xsystem35_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/loc_easyrpg" "_gal_core_easyrpg_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreXSystem4.a" "${bdir}/loc_xsys4" "_gal_core_xsystem4_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreMkxpZ.a" "${bdir}/loc_mkxpz" "_gal_core_mkxpz_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -1794,6 +2396,8 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreRealLive.a" "${bdir}/nm_reallive.txt" "require_any" "_gal_core_reallive_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreXSystem35.a" "${bdir}/nm_xsys35.txt" "require_any" "_gal_core_xsystem35_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreEasyRPG.a" "${bdir}/nm_easyrpg.txt" "require_any" "_gal_core_easyrpg_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreXSystem4.a" "${bdir}/nm_xsys4.txt" "require_any" "_gal_core_xsystem4_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreMkxpZ.a" "${bdir}/nm_mkxpz.txt" "require_any" "_gal_core_mkxpz_register"
 }
 
 build_host_icu_once
@@ -1863,6 +2467,20 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreEasyRPG.a" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreEasyRPG.a" \
   -output "${XCF_DIR}/GalCoreEasyRPG.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreXSystem4.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreXSystem4.a" \
+  -output "${XCF_DIR}/GalCoreXSystem4.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreMkxpZ.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreMkxpZ.a" \
+  -output "${XCF_DIR}/GalCoreMkxpZ.xcframework"
+
+echo "==> Copying ANGLE Metal XCFrameworks (libEGL.xcframework & libGLESv2.xcframework)"
+cp -R "${WORK_DIR}/src/angle-ios/libEGL.xcframework" "${XCF_DIR}/libEGL.xcframework"
+cp -R "${WORK_DIR}/src/angle-ios/libGLESv2.xcframework" "${XCF_DIR}/libGLESv2.xcframework"
 
 echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pure-Python deps + pygame_sdl2 + Ren'Py 8 + bootstrap)"
 python3 - "${WORK_DIR}/src/cpython/Lib" \
@@ -1975,7 +2593,51 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
 print(f"Packed renpy_runtime.zip ({out_zip.stat().st_size / (1024*1024):.2f} MB, {len(written)} files)")
 PY
 
+echo "==> Packing ruby_stdlib.zip (Ruby 3.3.7 stdlib + static ext wrappers + rbconfig.rb)"
+python3 - "${WORK_DIR}/src/ruby/lib" \
+           "${WORK_DIR}/src/ruby/ext" \
+           "${WORK_DIR}/p5b-sysroot/ios-arm64/lib/rbconfig.rb" \
+           "${PREBUILT_DIR}/resources/ruby_stdlib.zip" <<'PY'
+import pathlib, sys, zipfile
+
+lib_dir = pathlib.Path(sys.argv[1])
+ext_dir = pathlib.Path(sys.argv[2])
+rbconfig_path = pathlib.Path(sys.argv[3])
+out_zip = pathlib.Path(sys.argv[4])
+out_zip.parent.mkdir(parents=True, exist_ok=True)
+
+written = set()
+def add_file(zf, src, arcname):
+    if arcname in written:
+        return
+    written.add(arcname)
+    zf.write(src, arcname)
+
+with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    for p in sorted(lib_dir.rglob("*.rb")):
+        rel = p.relative_to(lib_dir).as_posix()
+        add_file(zf, p, rel)
+
+    for ext_sub in sorted(ext_dir.rglob("lib")):
+        if not ext_sub.is_dir():
+            continue
+        for p in sorted(ext_sub.rglob("*.rb")):
+            rel = p.relative_to(ext_sub).as_posix()
+            add_file(zf, p, rel)
+
+    if rbconfig_path.exists():
+        add_file(zf, rbconfig_path, "rbconfig.rb")
+
+    names = set(zf.namelist())
+    required = ["rbconfig.rb", "json.rb", "psych.rb", "uri.rb", "set.rb", "fileutils.rb"]
+    missing = [item for item in required if item not in names]
+    if missing:
+        raise RuntimeError(f"ruby_stdlib.zip missing required entries: {missing}")
+
+print(f"Packed ruby_stdlib.zip ({out_zip.stat().st_size / (1024*1024):.2f} MB, {len(written)} files)")
+PY
+
 echo "==> Packing prebuilt tarball"
 tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks resources
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
-echo "Done building Phase 5A iOS dependencies and cores."
+echo "Done building Phase 5 (5A+5B + ANGLE Metal + Ruby 3.3 YJIT) iOS dependencies and cores."

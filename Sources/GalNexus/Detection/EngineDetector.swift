@@ -283,6 +283,39 @@ public enum EngineDetector {
                 apkPayloadSubpath: "assets"
             )
         }
+        if lowerPaths.contains(where: {
+            $0.contains("libxsystem4") ||
+            ($0.hasPrefix("assets/") && ($0.hasSuffix("system40.ini") || $0.hasSuffix(".ain") || $0.hasSuffix(".afa")))
+        }) {
+            return EngineDetectionResult(
+                engine: .aliceSoftSys4,
+                confidence: 0.97,
+                evidence: ["Tier 1 APK 劫持：检测到 AliceSoft System 4.x (.ain / .afa / System40.ini) 或 libxsystem4.so"],
+                variantHint: "APK 套壳劫持 (xsystem4 + ANGLE Metal)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
+        if lowerPaths.contains(where: {
+            $0.contains("libmkxp") ||
+            ($0.hasPrefix("assets/") && (
+                $0.hasSuffix("game.rgssad") ||
+                $0.hasSuffix("game.rgss2a") ||
+                $0.hasSuffix("game.rgss3a") ||
+                $0.hasSuffix("scripts.rxdata") ||
+                $0.hasSuffix("scripts.rvdata") ||
+                $0.hasSuffix("scripts.rvdata2")
+            ))
+        }) {
+            return EngineDetectionResult(
+                engine: .rpgMakerXPVXVXA,
+                confidence: 0.97,
+                evidence: ["Tier 1 APK 劫持：检测到 RPG Maker XP/VX/VX Ace RGSS 封包或 libmkxp.so"],
+                variantHint: "APK 套壳劫持 (mkxp-z + Ruby 3.3 YJIT)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
 
         // Tier 3: True Android-Exclusive Apps/Games (Phase 8 GalDroidCore)
         if lowerPaths.contains(where: { $0.contains("libunity.so") || $0.contains("libil2cpp.so") }) {

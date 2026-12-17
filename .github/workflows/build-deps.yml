@@ -23,8 +23,8 @@ permissions:
 jobs:
   build-deps:
     name: Cross-Compile iOS Deps & Native Cores
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+    runs-on: macos-15
+    timeout-minutes: 90
 
     steps:
       - name: Checkout Repository
@@ -33,15 +33,17 @@ jobs:
       - name: Compute Dependency Hashes
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Cores/GalCoreXSystem4/* Cores/GalCoreMkxpZ/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_HASH=$(cat deps/deps-manifest.json CoreABI/sdl_driver/* Scripts/patch-sdl2-galnexus.py Scripts/patch-luajit-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           TP_P4_HASH=$(cat deps/deps-manifest.json Scripts/patch-cpython-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
-          TP_P5_HASH=$(cat deps/deps-manifest.json | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          TP_P5_HASH=$(cat deps/deps-manifest.json Scripts/patch-xsystem35-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          TP_P5B_HASH=$(cat deps/deps-manifest.json Scripts/patch-physfs-ios.py Scripts/patch-ruby-ios.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_hash=${TP_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_p4_hash=${TP_P4_HASH}" >> "$GITHUB_OUTPUT"
           echo "tp_p5_hash=${TP_P5_HASH}" >> "$GITHUB_OUTPUT"
-          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH} TP_P4_HASH=${TP_P4_HASH} TP_P5_HASH=${TP_P5_HASH}"
+          echo "tp_p5b_hash=${TP_P5B_HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed DEPS_HASH=${DEPS_HASH} TP_HASH=${TP_HASH} TP_P4_HASH=${TP_P4_HASH} TP_P5_HASH=${TP_P5_HASH} TP_P5B_HASH=${TP_P5B_HASH}"
 
       - name: Restore Precompiled Deps Cache
         id: cache
@@ -81,6 +83,16 @@ jobs:
           restore-keys: |
             galnexus-thirdparty-p5-v1-
 
+      - name: Restore Phase 5B Third-Party Stage Cache
+        id: tp_p5b_cache
+        if: steps.cache.outputs.cache-hit != 'true' && (${{ github.event_name != 'workflow_dispatch' || github.event.inputs.force_rebuild != 'true' }})
+        uses: actions/cache/restore@v4
+        with:
+          path: .thirdparty-p5b-cache
+          key: galnexus-thirdparty-p5b-v1-${{ steps.hash.outputs.tp_p5b_hash }}
+          restore-keys: |
+            galnexus-thirdparty-p5b-v1-
+
       - name: Cache Cargo Crates for Rust Cores
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
@@ -99,6 +111,12 @@ jobs:
         with:
           python-version: '3.12.8'
 
+      - name: Setup Host Ruby 3.3 (for static Ruby 3.3 + YJIT cross-build)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
       - name: Install Build Tools & Rust iOS Targets
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -110,7 +128,7 @@ jobs:
             fi
           done
           if ! command -v meson >/dev/null 2>&1; then
-            python3 -m pip install --quiet meson
+            python3 -m pip install --quiet --break-system-packages meson
             python3 -c 'import sys, os; print(os.path.dirname(sys.executable))' >> "$GITHUB_PATH"
           fi
           if ! command -v rustup >/dev/null 2>&1; then
@@ -139,6 +157,7 @@ jobs:
           GAL_THIRDPARTY_CACHE_DIR: ${{ github.workspace }}/.thirdparty-cache
           GAL_THIRDPARTY_P4_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p4-cache
           GAL_THIRDPARTY_P5_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p5-cache
+          GAL_THIRDPARTY_P5B_CACHE_DIR: ${{ github.workspace }}/.thirdparty-p5b-cache
         run: |
           chmod +x Scripts/build-deps-ios.sh
           bash Scripts/build-deps-ios.sh
@@ -164,6 +183,13 @@ jobs:
           path: .thirdparty-p5-cache
           key: galnexus-thirdparty-p5-v1-${{ steps.hash.outputs.tp_p5_hash }}
 
+      - name: Save Phase 5B Third-Party Stage Cache
+        if: steps.cache.outputs.cache-hit != 'true' && steps.tp_p5b_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .thirdparty-p5b-cache
+          key: galnexus-thirdparty-p5b-v1-${{ steps.hash.outputs.tp_p5b_hash }}
+
       - name: Verify XCFramework Outputs
         run: |
           test -d prebuilt/xcframeworks/GalCoreABI.xcframework
@@ -176,7 +202,12 @@ jobs:
           test -d prebuilt/xcframeworks/GalCoreRealLive.xcframework
           test -d prebuilt/xcframeworks/GalCoreXSystem35.xcframework
           test -d prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
+          test -d prebuilt/xcframeworks/GalCoreXSystem4.xcframework
+          test -d prebuilt/xcframeworks/GalCoreMkxpZ.xcframework
+          test -d prebuilt/xcframeworks/libEGL.xcframework
+          test -d prebuilt/xcframeworks/libGLESv2.xcframework
           test -f prebuilt/resources/renpy_runtime.zip
+          test -f prebuilt/resources/ruby_stdlib.zip
           test -f prebuilt/GalNexus-Deps-ios-arm64.tar.gz
           cp prebuilt/GalNexus-Deps-ios-arm64.tar.gz "prebuilt/GalNexus-Deps-ios-arm64-${{ steps.hash.outputs.deps_hash }}.tar.gz"
 

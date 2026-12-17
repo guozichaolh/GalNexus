@@ -15,6 +15,8 @@ GAL_API gal_result_t gal_core_avg32_register(void);
 GAL_API gal_result_t gal_core_reallive_register(void);
 GAL_API gal_result_t gal_core_xsystem35_register(void);
 GAL_API gal_result_t gal_core_easyrpg_register(void);
+GAL_API gal_result_t gal_core_xsystem4_register(void);
+GAL_API gal_result_t gal_core_mkxpz_register(void);
 
 #ifdef __cplusplus
 }

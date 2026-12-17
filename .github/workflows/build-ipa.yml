@@ -43,7 +43,7 @@ jobs:
       - name: Compute Dependency Hash
         id: hash
         run: |
-          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          DEPS_HASH=$(cat deps/deps-manifest.json CoreABI/CMakeLists.txt CoreABI/include/* CoreABI/src/* CoreABI/sdl_driver/* Cores/GalCoreONS/* Cores/GalCoreVNDS/* Cores/GalCoreKiriKiri/* Cores/GalCoreRenPy/* Cores/GalCoreAVG32/Cargo.toml Cores/GalCoreAVG32/src/* Cores/GalCoreAVG32/*.c Cores/GalCoreRealLive/Cargo.toml Cores/GalCoreRealLive/src/* Cores/GalCoreRealLive/*.c Cores/GalCoreXSystem35/* Cores/GalCoreEasyRPG/* Cores/GalCoreXSystem4/* Cores/GalCoreMkxpZ/* Scripts/build-deps-ios.sh Scripts/patch-*.py | shasum -a 256 | awk '{print substr($1, 1, 16)}')
           echo "deps_hash=${DEPS_HASH}" >> "$GITHUB_OUTPUT"
           echo "Expected DEPS_HASH=${DEPS_HASH}"
 
@@ -75,7 +75,24 @@ jobs:
           test -d prebuilt/xcframeworks/GalCoreRealLive.xcframework
           test -d prebuilt/xcframeworks/GalCoreXSystem35.xcframework
           test -d prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
+          test -d prebuilt/xcframeworks/GalCoreXSystem4.xcframework
+          test -d prebuilt/xcframeworks/GalCoreMkxpZ.xcframework
+          test -d prebuilt/xcframeworks/libEGL.xcframework
+          test -d prebuilt/xcframeworks/libGLESv2.xcframework
           test -f prebuilt/resources/renpy_runtime.zip
+          test -f prebuilt/resources/ruby_stdlib.zip
+
+      - name: Tier 3 - Setup Host Python 3.12 & Ruby 3.3 (Fallback Only)
+        if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.8'
+
+      - name: Tier 3 - Setup Host Ruby 3.3 (Fallback Only)
+        if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
 
       - name: Tier 3 - Cold-Start Fallback Build Deps
         if: steps.cache.outputs.cache-hit != 'true' && steps.release_dl.outcome != 'success'
@@ -86,7 +103,7 @@ jobs:
             command -v "$tool" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$tool"
           done
           if ! command -v meson >/dev/null 2>&1; then
-            python3 -m pip install --quiet meson
+            python3 -m pip install --quiet --break-system-packages meson
             export PATH="$(python3 -c 'import sys, os; print(os.path.dirname(sys.executable))'):$PATH"
           fi
           if ! command -v rustup >/dev/null 2>&1; then
@@ -155,10 +172,10 @@ jobs:
           TIER="${{ github.event.inputs.signing_tier || 'free' }}"
           if [[ "${TIER}" == "paid" ]]; then
             XCODE_CONFIG="Release-HighMemory"
-            IPA_NAME="GalNexus-Phase5A-PaidHighMem-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase5-PaidHighMem-unsigned.ipa"
           else
             XCODE_CONFIG="Release"
-            IPA_NAME="GalNexus-Phase5A-unsigned.ipa"
+            IPA_NAME="GalNexus-Phase5-unsigned.ipa"
           fi
           APP_BUNDLE="build/DerivedData/Build/Products/${XCODE_CONFIG}-iphoneos/GalNexus.app"
           bash Scripts/package-ipa.sh "${APP_BUNDLE}" "dist/${IPA_NAME}"
@@ -166,7 +183,7 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GalNexus-Phase5A-unsigned-ipa
+          name: GalNexus-Phase5-unsigned-ipa
           path: |
             dist/*.ipa
             dist/*.ipa.sha256

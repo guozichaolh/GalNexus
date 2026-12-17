@@ -202,6 +202,17 @@ final class EngineDetectorTests: XCTestCase {
         XCTAssertEqual(xsysAPK.engine, .aliceSoftSys3)
         XCTAssertTrue(xsysAPK.isAPKHijack)
         XCTAssertTrue(xsysAPK.engine.isPlayableInCurrentBuild)
+
+        let xsys4APK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/System40.ini", "assets/Rance10.ain", "lib/arm64-v8a/libxsystem4.so"])
+        XCTAssertEqual(xsys4APK.engine, .aliceSoftSys4)
+        XCTAssertTrue(xsys4APK.isAPKHijack)
+        XCTAssertTrue(xsys4APK.engine.isPlayableInCurrentBuild)
+
+        let mkxpAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/Game.rgss3a", "assets/Data/Scripts.rvdata2", "lib/arm64-v8a/libmkxp-z.so"])
+        XCTAssertEqual(mkxpAPK.engine, .rpgMakerXPVXVXA)
+        XCTAssertTrue(mkxpAPK.isAPKHijack)
+        XCTAssertTrue(mkxpAPK.engine.isPlayableInCurrentBuild)
+
         XCTAssertTrue(EngineType.rpgMaker2k2k3.isPlayableInCurrentBuild)
         XCTAssertTrue(EngineType.realLive.isPlayableInCurrentBuild)
 

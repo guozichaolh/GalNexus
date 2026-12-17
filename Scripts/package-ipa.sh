@@ -40,6 +40,7 @@ cp -R "${APP_PATH}" "${STAGE_DIR}/Payload/"
 
 # Ensure strictly unsigned payload for sideloading signers (SideStore / AltStore / TrollStore / LiveContainer)
 rm -rf "${STAGE_DIR}/Payload/${APP_NAME}.app/_CodeSignature"
+rm -rf "${STAGE_DIR}/Payload/${APP_NAME}.app/Frameworks/"*.framework/_CodeSignature
 
 (
   cd "${STAGE_DIR}"

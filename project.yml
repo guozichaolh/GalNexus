@@ -33,6 +33,8 @@ targets:
         buildPhase: resources
       - path: prebuilt/resources/renpy_runtime.zip
         buildPhase: resources
+      - path: prebuilt/resources/ruby_stdlib.zip
+        buildPhase: resources
     info:
       path: Sources/GalNexus/Info.plist
     dependencies:
@@ -54,6 +56,14 @@ targets:
         embed: false
       - framework: prebuilt/xcframeworks/GalCoreEasyRPG.xcframework
         embed: false
+      - framework: prebuilt/xcframeworks/GalCoreXSystem4.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreMkxpZ.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/libEGL.xcframework
+        embed: true
+      - framework: prebuilt/xcframeworks/libGLESv2.xcframework
+        embed: true
       - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
         embed: false
       - sdk: libc++.tbd
@@ -73,6 +83,8 @@ targets:
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
+      - sdk: IOSurface.framework
+      - sdk: OpenGLES.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.app
@@ -89,6 +101,10 @@ targets:
           - "$(inherited)"
           - "-ObjC"
           - "-Wl,-no_compact_unwind"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@loader_path/Frameworks"
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: Sources/GalNexus/Entitlements/GalNexus-FreeSideload.entitlements
@@ -114,6 +130,10 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@loader_path/Frameworks"
 
 schemes:
   GalNexus:

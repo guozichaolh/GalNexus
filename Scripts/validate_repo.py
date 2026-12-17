@@ -106,8 +106,13 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreRealLive.xcframework",
         "prebuilt/xcframeworks/GalCoreXSystem35.xcframework",
         "prebuilt/xcframeworks/GalCoreEasyRPG.xcframework",
+        "prebuilt/xcframeworks/GalCoreXSystem4.xcframework",
+        "prebuilt/xcframeworks/GalCoreMkxpZ.xcframework",
+        "prebuilt/xcframeworks/libEGL.xcframework",
+        "prebuilt/xcframeworks/libGLESv2.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
         "prebuilt/resources/renpy_runtime.zip",
+        "prebuilt/resources/ruby_stdlib.zip",
     ]:
         if prebuilt_ref not in proj_text:
             fail(f"project.yml missing prebuilt framework reference: {prebuilt_ref}")
@@ -211,9 +216,17 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreXSystem35" / "gal_core_xsystem35.cpp",
         ROOT / "Cores" / "GalCoreEasyRPG" / "CMakeLists.txt",
         ROOT / "Cores" / "GalCoreEasyRPG" / "gal_core_easyrpg.cpp",
+        ROOT / "Cores" / "GalCoreXSystem4" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreXSystem4" / "gal_core_xsystem4.cpp",
+        ROOT / "Cores" / "GalCoreMkxpZ" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreMkxpZ" / "gal_core_mkxpz.cpp",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Scripts" / "patch-xsystem35-ios.py",
+        ROOT / "Scripts" / "patch-physfs-ios.py",
+        ROOT / "Scripts" / "patch-ruby-ios.py",
+        ROOT / "Scripts" / "patch-xsystem4-ios.py",
+        ROOT / "Scripts" / "patch-mkxpz-ios.py",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
@@ -228,6 +241,8 @@ def check_swift_and_c_rules() -> None:
         "gal_core_reallive_register",
         "gal_core_xsystem35_register",
         "gal_core_easyrpg_register",
+        "gal_core_xsystem4_register",
+        "gal_core_mkxpz_register",
     ]:
         if req_reg not in native_hdr:
             fail(f"CoreABI/include/gal_native_cores.h missing {req_reg}")

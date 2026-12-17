@@ -57,16 +57,32 @@ def main() -> None:
     cmake_path = sdl_dir / "CMakeLists.txt"
     cmake_text = cmake_path.read_text(encoding="utf-8")
     marker = "# GALNEXUS_SDL_DRIVER_PATCHED"
+    angle_marker = "# GALNEXUS_ANGLE_EGL_PATCHED"
     if marker not in cmake_text:
         patch_block = (
             f"{marker}\n"
             f'list(APPEND SOURCE_FILES "${{SDL2_SOURCE_DIR}}/src/video/galnexus/SDL_galnexus_driver.c")\n'
             f'include_directories("${{GALNEXUS_COREABI_INCLUDE}}")\n'
+            f"{angle_marker}\n"
+            f'if(GALNEXUS_ANGLE_INCLUDE)\n'
+            f'  include_directories("${{GALNEXUS_ANGLE_INCLUDE}}")\n'
+            f'  add_definitions(-DGALNEXUS_HAVE_ANGLE_EGL=1)\n'
+            f'endif()\n'
         )
         anchor = "if(SDL_VIDEO)\n  if(SDL_DUMMYVIDEO)"
         if anchor not in cmake_text:
             raise RuntimeError("Could not find SDL_VIDEO anchor in SDL2 CMakeLists.txt")
         cmake_text = cmake_text.replace(anchor, patch_block + anchor, 1)
+        cmake_path.write_text(cmake_text, encoding="utf-8")
+    elif angle_marker not in cmake_text:
+        angle_block = (
+            f"{angle_marker}\n"
+            f'if(GALNEXUS_ANGLE_INCLUDE)\n'
+            f'  include_directories("${{GALNEXUS_ANGLE_INCLUDE}}")\n'
+            f'  add_definitions(-DGALNEXUS_HAVE_ANGLE_EGL=1)\n'
+            f'endif()\n'
+        )
+        cmake_text = cmake_text.replace(f"{marker}\n", f"{marker}\n{angle_block}", 1)
         cmake_path.write_text(cmake_text, encoding="utf-8")
 
     print(f"[OK] Patched SDL2 with GalNexus virtual video/audio driver at {sdl_dir}")

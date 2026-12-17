@@ -52,6 +52,15 @@ public final class GalCoreBridge: ObservableObject {
                 }
             }
         }
+        if getenv("GALNEXUS_RUBY_STDLIB_ZIP") == nil {
+            let candidates: [Bundle] = [Bundle.main, Bundle(for: GalCoreBridge.self)]
+            for bundle in candidates {
+                if let zipURL = bundle.url(forResource: "ruby_stdlib", withExtension: "zip") {
+                    setenv("GALNEXUS_RUBY_STDLIB_ZIP", zipURL.path, 0)
+                    break
+                }
+            }
+        }
         _ = gal_core_ons_register()
         _ = gal_core_vnds_register()
         _ = gal_core_kirikiri_register()
@@ -60,6 +69,8 @@ public final class GalCoreBridge: ObservableObject {
         _ = gal_core_reallive_register()
         _ = gal_core_xsystem35_register()
         _ = gal_core_easyrpg_register()
+        _ = gal_core_xsystem4_register()
+        _ = gal_core_mkxpz_register()
     }
 
     public func probeWAMRSandbox() {
