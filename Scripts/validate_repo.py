@@ -108,6 +108,9 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreEasyRPG.xcframework",
         "prebuilt/xcframeworks/GalCoreXSystem4.xcframework",
         "prebuilt/xcframeworks/GalCoreMkxpZ.xcframework",
+        "prebuilt/xcframeworks/GalCoreBGI.xcframework",
+        "prebuilt/xcframeworks/GalCoreCatSystem2.xcframework",
+        "prebuilt/xcframeworks/GalCoreArtemis.xcframework",
         "prebuilt/xcframeworks/libEGL.xcframework",
         "prebuilt/xcframeworks/libGLESv2.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
@@ -220,6 +223,13 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreXSystem4" / "gal_core_xsystem4.cpp",
         ROOT / "Cores" / "GalCoreMkxpZ" / "CMakeLists.txt",
         ROOT / "Cores" / "GalCoreMkxpZ" / "gal_core_mkxpz.cpp",
+        ROOT / "Cores" / "GalCoreBGI" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreBGI" / "gal_bgi_nofonts.c",
+        ROOT / "Cores" / "GalCoreBGI" / "gal_core_bgi.c",
+        ROOT / "Cores" / "GalCoreCatSystem2" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreCatSystem2" / "gal_core_catsystem2.c",
+        ROOT / "Cores" / "GalCoreArtemis" / "CMakeLists.txt",
+        ROOT / "Cores" / "GalCoreArtemis" / "gal_core_artemis.cpp",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Scripts" / "patch-xsystem35-ios.py",
@@ -227,6 +237,8 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Scripts" / "patch-ruby-ios.py",
         ROOT / "Scripts" / "patch-xsystem4-ios.py",
         ROOT / "Scripts" / "patch-mkxpz-ios.py",
+        ROOT / "Scripts" / "patch-artemis-ios.py",
+        ROOT / "docs" / "Phase6-Upstream-Audit.md",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
@@ -243,6 +255,9 @@ def check_swift_and_c_rules() -> None:
         "gal_core_easyrpg_register",
         "gal_core_xsystem4_register",
         "gal_core_mkxpz_register",
+        "gal_core_bgi_register",
+        "gal_core_catsystem2_register",
+        "gal_core_artemis_register",
     ]:
         if req_reg not in native_hdr:
             fail(f"CoreABI/include/gal_native_cores.h missing {req_reg}")

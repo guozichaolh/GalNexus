@@ -203,7 +203,10 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         self == .aliceSoftSys3 ||
         self == .aliceSoftSys4 ||
         self == .rpgMaker2k2k3 ||
-        self == .rpgMakerXPVXVXA
+        self == .rpgMakerXPVXVXA ||
+        self == .artemis ||
+        self == .catSystem2 ||
+        self == .bgiEthornell
     }
 
     public var targetPhaseLabel: String {
@@ -218,7 +221,12 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
             }
         case .campC, .campD:
             return "Phase 5 · 已就绪"
-        case .campE, .reserved: return "Phase 6"
+        case .campE:
+            switch self {
+            case .artemis, .catSystem2, .bgiEthornell: return "Phase 6A · 已就绪"
+            default: return "Phase 6B"
+            }
+        case .reserved: return "Phase 6"
         case .tier2Win32: return "Phase 7 · GalWin32Core"
         case .tier3Android: return "Phase 8 · GalDroidCore"
         case .unknown: return "请手动指定引擎"
@@ -264,7 +272,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         case .rpgMakerXPVXVXA:
             return "默认 Ruby MRI；有 JIT 时按需激活 YJIT"
         case .artemis:
-            return "Lua 引擎核心支持可选 LuaJIT（无 JIT 走 ASM 解释器）"
+            return "Artemis Lua 引擎默认激活 LuaJIT Trace 编译器（无 JIT 自动回退高速 ASM 解释器）"
         case .windowsPE:
             return "Tier 2 (Phase 7): x86/x86_64→ARM64 JIT 主路径 + 解释兜底与 Win32 HLE"
         case .androidUnity, .androidGodot, .androidNativeAPK:

@@ -732,17 +732,18 @@ public enum EngineDetector {
                 )
             }
         }
-        if index.allFilesLower.keys.contains(where: { $0.hasSuffix(".cst") || $0.hasSuffix(".hg3") }) {
+        if index.allFilesLower.keys.contains(where: { $0.hasSuffix(".cst") || $0.hasSuffix(".hg3") || $0.hasSuffix(".fes") }) {
             return EngineDetectionResult(
                 engine: .catSystem2,
                 confidence: 0.93,
-                evidence: ["检测到 CatSystem2 .cst / .hg3 资源文件"]
+                evidence: ["检测到 CatSystem2 .cst / .hg3 / .fes 资源文件"]
             )
         }
 
         // BGI / Ethornell
         let arcFiles = index.allFilesLower.filter { $0.key.hasSuffix(".arc") }
         if index.allFilesLower["bgi.gdb"] != nil ||
+           index.allFilesLower["ipl._bp"] != nil ||
            arcFiles.values.contains(where: {
                guard let magic = readTextPrefix(url: $0, maxBytes: 16) else { return false }
                return magic.hasPrefix("PackFile") || magic.hasPrefix("BURIKO ARC20")
@@ -750,7 +751,7 @@ public enum EngineDetector {
             return EngineDetectionResult(
                 engine: .bgiEthornell,
                 confidence: 0.97,
-                evidence: ["检测到 BGI.gdb 或 BURIKO ARC20 / PackFile 封包魔数"]
+                evidence: ["检测到 BGI.gdb / ipl._bp 或 BURIKO ARC20 / PackFile 封包魔数"]
             )
         }
 

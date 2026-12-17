@@ -56,26 +56,33 @@
 
 ---
 
-## 阵营 E：现代商业逆向核心（Phase 6 前置审计接入）
+## 阵营 E：现代商业逆向核心（Phase 6A 已完成，Phase 6B 已完成前置审计）
 
-| 引擎 | 拟审计候选仓库 | 当前状态 | 可选 JIT 策略 | 审计要点 |
-| --- | --- | --- | --- | --- |
-| **Artemis Engine** | `OWCramer/ArtemisKit` (`MPL-2.0`) | 🗓️ Phase 6（嗅探已就绪） | LuaJIT（ASM 解释器 / JIT 切换） | 确认脚本覆盖面与 Metal 音频同步能力 |
-| **CatSystem2** | `Enginehost-project/enginehost-catsystem2-plugin` | 🗓️ Phase 6（嗅探已就绪） | WAMR 插件解密可选 | 审计 `.cst`/`.hg3`/音频管线完整度 |
-| **BGI / Ethornell** | `xmoezzz/ethornell-rs` / `Cytlan/openbgi` | 🗓️ Phase 6（嗅探已就绪） | 不需要 JIT | 审计 Rust/C 核心指令集与图形覆盖 |
-| **SiglusEngine** | `xmoezzz/siglus_rs` (`MPL-2.0`) | 🗓️ Phase 6（嗅探已就绪） | 不需要 JIT | 审计 `.pck`/`.omv` 播放与存档完整性 |
-| **YU-RIS** | 暂无完整开源运行时（`RxYuris` / `yuri` 仅工具链） | 🗓️ Phase 6（嗅探已就绪） | 待定 | 需先完成规范审计并确认可运行核心再合并 |
-| **预留扩展槽位** | Majiro / QLIE / NeXAS / EntisGLS / Luca System / AdvHD / WOLF RPG Editor | 🗓️ 扩展槽已注册 | 按核心定义 | 通过 `GalCoreABI` 插件表动态挂载 |
+> 详见前置可行性审计报告：[`docs/Phase6-Upstream-Audit.md`](./docs/Phase6-Upstream-Audit.md)。
+
+| 引擎 | 上游核心与版本 | 协议 | 当前状态 | 可选 JIT 策略 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| **Artemis Engine** | `SIRENA-Core/artemis-compat` (`f5b0c73ab23d8403`) | `GPL-3.0-or-later` | ✅ Phase 6A 已集成 (`GalCoreArtemis.xcframework`) | 链接共享 LuaJIT `v2.1`：有 JIT 启用 `LUAJIT_MODE_ON`，无 JIT 无感切回 `LUAJIT_MODE_OFF` ASM 解释器 | ANGLE Metal GLES2 Pbuffer 离屏合成（E-mote / HLSL→GLSL / BC7 / 规则转场）+ Apple CoreAudio + 共享 FFmpeg `7.1.6` 视频 + ARCV v2 存档 |
+| **CatSystem2** | `Enginehost-project/enginehost-catsystem2-plugin` (`main@f4b11de4fedcda3c`) | `GPL-3.0-or-later` | ✅ Phase 6A 已集成 (`GalCoreCatSystem2.xcframework`) | 不需要 JIT | 纯 C11 KCS `ScriptDecode2` VM（88 GCALLs）+ `.fes` 前端布局 + `.cst` 剧本 + HG-3/PNG BGRA8888 合成 + `cs2_audio_mix` Ogg Vorbis 混音 + PE `V_CODE2` KIF 解密 + 沙盒存档 |
+| **BGI / Ethornell** | `Cytlan/openbgi` (`e6e9e24790d72ed3`) | `GPL-2.0-only` | ✅ Phase 6A 已集成 (`GalCoreBGI.xcframework`) | 不需要 JIT | 纯 ISO C99 软件 BGRA8888 帧缓冲 + `OpenBGI_AudioRead` 44.1kHz（`libvorbisfile`）+ 共享 FreeType `2.14.3` + 共享 FFmpeg `7.1.6` (`ffmovie.c`) + `--overlay` 沙盒存档（`xmoezzz/ethornell-rs` 记录为可选项） |
+| **SiglusEngine** | `xmoezzz/siglus_rs` (`crates/siglus_scene_vm`, `04deac3433ded8b9`) | `MPL-2.0` | 🗓️ Phase 6B（前置审计已通过，嗅探已就绪） | 不需要 JIT | `wgpu` Metal 渲染（`ios_host.rs`）+ `kira` 音频 + `.omv`/MPEG2/WMV 解码 + `.pck`/`.g00`/E-mote |
+| **YU-RIS** | `NotFaceGUI/yuris-kernel` (`v0.6.2@28eb8a352b8c86f0`) | `GPL-3.0-or-later` | 🗓️ Phase 6B（前置审计已通过，嗅探已就绪） | 不需要 JIT | `yu-host-ios` C ABI + `yu-render/soft` RGBA8888 + `yu-sound` 混音 + `.ypf` (0.255–0.555) + `yu-emote` + `.sd` 官方互通存档 |
+| **预留扩展槽位** | Majiro / QLIE / NeXAS / EntisGLS / Luca System / AdvHD / WOLF RPG Editor | 按实际核心评估 | 🗓️ 扩展槽已注册 | 按核心定义 | 通过 `GalCoreABI` 插件表动态挂载，严格遵守 Zero-Stub 铁律 |
+
+> **Phase 6A CI 实测与产物验证记录：**
+> - `Build Precompiled Deps`（commit `3cc4b0d`，Run [`50182577841`](https://github.com/guozichaolh/GalNexus/actions/runs/50182577841)，`macos-15`，总耗时 `29m23s`，`DEPS_HASH=34dcd16e0a09e176`）：`ios-arm64` 与 `ios-arm64-simulator` 双切片全部通过全部依赖与 14 个核心库 Mach-O 符号局部化审计（`libGalCoreABI.a` `strong_exported=44, weak_runtime=0`；全量 13 个原生核心 `GalCoreONS`/`GalCoreVNDS`/`GalCoreKiriKiri`/`GalCoreRenPy`/`GalCoreAVG32`/`GalCoreRealLive`/`GalCoreXSystem35`/`GalCoreEasyRPG`/`GalCoreXSystem4`/`GalCoreMkxpZ`/`GalCoreBGI`/`GalCoreCatSystem2`/`GalCoreArtemis` 均为 `strong_exported=1, weak_runtime=0`），打包 `GalNexus-Deps-ios-arm64.tar.gz`（`132M` / `138,061,502` bytes，SHA256 `95a1057c695c81bf5f25f058c330606e2a9981e824107854219cc181b7ae4556`）。
+> - `Build Unsigned IPA`：待应用侧集成提交触发 `macos-26` 全量单测与 `.ipa` 打包完成后补充实测记录。
 
 ---
 
-## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–5 原生核心已激活）
+## Tier 1 APK / XAPK 智能拆包劫持（Phase 1 Web + Phase 2–6A 原生核心已激活）
 - ✅ **Web 套壳 APK (Phase 1)：** 自动流式扫描 `.apk` / `.xapk` 内 `assets/www/js/rmmz_core.js` / `rpg_core.js` / `tyrano/` / `game/config.txt`，直接剥离资源交由本地 `WKWebView` 满帧运行，**不启动任何安卓兼容层**。
 - ✅ **ONScripter 套壳 APK (Phase 2)：** 识别 `0.txt` / `libonscripter*.so` 等资源直连 `GalCoreONS.xcframework`。
 - ✅ **KiriKiri 套壳 APK (Phase 3)：** 导入含有 `assets/*.xp3`、`assets/startup.tjs`、`assets/data/startup.tjs` 或 `libkrkr*.so` / `libtvp*.so` 的安卓 APK 时，自动剥离外层安卓壳直连原生 `GalCoreKiriKiri.xcframework`。
 - ✅ **Ren'Py 套壳 / RAPT APK (Phase 4)：** 导入含有 `assets/renpy/`、`assets/x-game/`、`assets/game/*.rpa|.rpyc` 或 `librenpython.so` 的安卓 APK 时，自动剥离安卓壳并展开 `x-` RAPT 命名空间直连原生 `GalCoreRenPy.xcframework`。
 - ✅ **阵营 C & D 套壳 APK (Phase 5)：** 自动识别 EasyRPG (`libeasyrpg*.so` / `RPG_RT.ldb`)、AVG32/RealLive (`Gameexe.ini` + `PDT/`/`G00/`)、AliceSoft System 3.x (`libxsystem35` / `.ald`)、System 4.x (`libxsystem4` / `.ain`/`.afa`/`System40.ini`) 及 RPG Maker XP/VX/VX Ace (`libmkxp` / `Game.rgss*`/`Scripts.r*data*`) 套壳 APK，直连对应原生 `.xcframework`。
-- 🗓️ **阵营 E 原生引擎套壳 APK (Phase 6)：** 已在嗅探器中识别 Artemis (`*.pfs`) 等特征，将随 Phase 6 引擎核心落地激活 Tier 1 劫持。
+- ✅ **阵营 E 首批核心套壳 APK (Phase 6A)：** 已激活 Artemis（`assets/*.pfs` / `root.pfs`）、BGI（`BGI.gdb` / `data*.arc`）与 CatSystem2（`*.int` + `*.cst`/`*.fes`/`startup.xml`）套壳 APK 的 Tier 1 劫持直连，**不启动任何安卓兼容层**。
+- 🗓️ **阵营 E 其余核心套壳 APK (Phase 6B)：** 已在嗅探器中识别 SiglusEngine（`Scene.pck`）与 YU-RIS（`*.ypf` / `yst*.ybn`），将随 Phase 6B 核心落地激活。
 
 ---
 

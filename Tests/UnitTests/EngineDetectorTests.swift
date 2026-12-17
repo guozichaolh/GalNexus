@@ -119,15 +119,23 @@ final class EngineDetectorTests: XCTestCase {
         try writeFile(artemis, rel: "root.pfs", data: Data("pf8\0".utf8))
         XCTAssertEqual(EngineDetector.detect(at: artemis).engine, .artemis)
 
-        // CatSystem2 KIF
+        // CatSystem2 KIF + .fes loose
         let cs2 = try makeSubdir("CS2Game")
         try writeFile(cs2, rel: "scene.int", data: Data("KIF\0".utf8))
         XCTAssertEqual(EngineDetector.detect(at: cs2).engine, .catSystem2)
 
-        // BGI BURIKO ARC20
+        let cs2Fes = try makeSubdir("CS2FesGame")
+        try writeFile(cs2Fes, rel: "flow.fes", data: Data("#START\n".utf8))
+        XCTAssertEqual(EngineDetector.detect(at: cs2Fes).engine, .catSystem2)
+
+        // BGI BURIKO ARC20 + ipl._bp
         let bgi = try makeSubdir("BGIGame")
         try writeFile(bgi, rel: "data01000.arc", data: Data("BURIKO ARC20".utf8))
         XCTAssertEqual(EngineDetector.detect(at: bgi).engine, .bgiEthornell)
+
+        let bgiBp = try makeSubdir("BGIIplGame")
+        try writeFile(bgiBp, rel: "ipl._bp", data: Data("BurikoCompiledScriptVer1.00\0".utf8))
+        XCTAssertEqual(EngineDetector.detect(at: bgiBp).engine, .bgiEthornell)
 
         // SiglusEngine
         let siglus = try makeSubdir("SiglusGame")
@@ -212,6 +220,14 @@ final class EngineDetectorTests: XCTestCase {
         XCTAssertEqual(mkxpAPK.engine, .rpgMakerXPVXVXA)
         XCTAssertTrue(mkxpAPK.isAPKHijack)
         XCTAssertTrue(mkxpAPK.engine.isPlayableInCurrentBuild)
+
+        let artemisAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/root.pfs", "lib/arm64-v8a/libartemis.so"])
+        XCTAssertEqual(artemisAPK.engine, .artemis)
+        XCTAssertTrue(artemisAPK.isAPKHijack)
+        XCTAssertEqual(artemisAPK.apkPayloadSubpath, "assets")
+        XCTAssertTrue(EngineType.artemis.isPlayableInCurrentBuild)
+        XCTAssertTrue(EngineType.catSystem2.isPlayableInCurrentBuild)
+        XCTAssertTrue(EngineType.bgiEthornell.isPlayableInCurrentBuild)
 
         XCTAssertTrue(EngineType.rpgMaker2k2k3.isPlayableInCurrentBuild)
         XCTAssertTrue(EngineType.realLive.isPlayableInCurrentBuild)

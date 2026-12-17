@@ -71,6 +71,9 @@ public final class GalCoreBridge: ObservableObject {
         _ = gal_core_easyrpg_register()
         _ = gal_core_xsystem4_register()
         _ = gal_core_mkxpz_register()
+        _ = gal_core_bgi_register()
+        _ = gal_core_catsystem2_register()
+        _ = gal_core_artemis_register()
     }
 
     public func probeWAMRSandbox() {
