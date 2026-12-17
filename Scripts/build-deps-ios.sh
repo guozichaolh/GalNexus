@@ -950,9 +950,12 @@ ac_cv_have_long_long_format=yes
 ac_cv_func_clock_settime=no
 ac_cv_func_dup3=no
 ac_cv_func_pipe2=no
+ac_cv_func_system=no
 SITE
     (
       cd "${py_bdir}"
+      unset MACOSX_DEPLOYMENT_TARGET
+      GAL_TARGET_IOS=1 \
       CONFIG_SITE="${py_bdir}/config.site" \
       CC="${cc_bin}" \
       CXX="${cxx_bin}" \
@@ -967,10 +970,15 @@ SITE
         --build="${HOST_ARCH}-apple-darwin" \
         --prefix="${p4_stage}" \
         --disable-toolbox-glue \
+        --disable-test-modules \
         --enable-ipv6 \
         --with-build-python="${BUILD_PYTHON}" \
         --with-ensurepip=no \
-        --with-openssl="${p4_stage}"
+        --with-openssl="${p4_stage}" || {
+          echo "=== CPython config.log tail ===" >&2
+          tail -n 80 "${py_bdir}/config.log" >&2 || true
+          exit 1
+        }
 
       python3 "${ROOT_DIR}/Scripts/patch-cpython-ios.py" --write-setup "${py_bdir}" "${sysroot}"
       # Point _lzma and zlib -L lookup toward shim_lib if cached libGalSharedDeps-only sysroot is used.

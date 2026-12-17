@@ -73,6 +73,30 @@ def patch_configure_file(path: Path) -> None:
         count=1,
     )
 
+    # 3. Skip exporting MACOSX_DEPLOYMENT_TARGET when GAL_TARGET_IOS=1 so Apple Clang
+    #    never rejects -miphoneos-version-min / -mios-simulator-version-min.
+    macos_dt_re = re.compile(
+        r'([ \t]*)MACOSX_DEPLOYMENT_TARGET="\$CONFIGURE_MACOSX_DEPLOYMENT_TARGET"\r?\n'
+        r'[ \t]*export MACOSX_DEPLOYMENT_TARGET\r?\n'
+        r"[ \t]*EXPORT_MACOSX_DEPLOYMENT_TARGET=''"
+    )
+    m_dt = macos_dt_re.search(text)
+    if not m_dt:
+        raise RuntimeError(f"MACOSX_DEPLOYMENT_TARGET export block not found in {path.name}")
+    ind = m_dt.group(1)
+    dt_replacement = (
+        f'{ind}if test "${{GAL_TARGET_IOS:-0}}" = "1"; then\n'
+        f"{ind}    unset MACOSX_DEPLOYMENT_TARGET\n"
+        f"{ind}    CONFIGURE_MACOSX_DEPLOYMENT_TARGET=''\n"
+        f"{ind}    EXPORT_MACOSX_DEPLOYMENT_TARGET='#'\n"
+        f"{ind}else\n"
+        f'{ind}    MACOSX_DEPLOYMENT_TARGET="$CONFIGURE_MACOSX_DEPLOYMENT_TARGET"\n'
+        f"{ind}    export MACOSX_DEPLOYMENT_TARGET\n"
+        f"{ind}    EXPORT_MACOSX_DEPLOYMENT_TARGET=''\n"
+        f"{ind}fi"
+    )
+    text = text[:m_dt.start()] + dt_replacement + text[m_dt.end():]
+
     path.write_text(f"{MARKER_CONFIGURE}\n" + text, encoding="utf-8")
 
 
