@@ -19,6 +19,7 @@ add_library(GalCoreABI STATIC
     src/gal_sdl_host.c
     src/gal_wasm_host.c
     src/gal_media.c
+    src/gal_win32_bridge.c
 )
 
 target_include_directories(GalCoreABI PUBLIC

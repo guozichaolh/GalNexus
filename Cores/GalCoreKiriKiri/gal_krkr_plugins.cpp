@@ -2,6 +2,7 @@
 #include "gal_media.h"
 #include "gal_sdl_host.h"
 #include "gal_wasm_host.h"
+#include "gal_win32_bridge.h"
 
 #include "tjsCommHead.h"
 #include "CharacterSet.h"
@@ -1787,6 +1788,7 @@ void gal_krkr_plugins_reset_all(void) {
     unregister_extrans_providers();
     gal_krkr_unregister_wave_decoders();
     gal_krkr_shutdown_xp3_filter();
+    gal_win32_reset_krkr_plugins();
 }
 
 /* Hooks referenced by patched PluginImpl.cpp */
@@ -1847,6 +1849,42 @@ bool gal_krkr_try_load_builtin_plugin(const ttstr &name) {
     if (base == "windowex" || base == "win32dialog" || base == "krkrlive2d" || base == "krkrgles") {
         krkr_log(GAL_LOG_INFO, "Registered iOS compatibility shim for plugin: " + base);
         return true;
+    }
+
+    if (!g_game_root.empty()) {
+        std::string utf8_name = to_utf8(name);
+        for (char &ch : utf8_name) {
+            if (ch == '\\') {
+                ch = '/';
+            }
+        }
+        std::vector<std::string> candidates;
+        if (!utf8_name.empty()) {
+            candidates.push_back(join_path(g_game_root, utf8_name));
+        }
+        candidates.push_back(join_path(g_game_root, base + ".dll"));
+        candidates.push_back(join_path(join_path(g_game_root, "plugin"), base + ".dll"));
+        candidates.push_back(join_path(join_path(g_game_root, "plugins"), base + ".dll"));
+        for (const std::string &cand : candidates) {
+            if (file_exists(cand)) {
+                gal_win32_krkr_plugin_result_t bridge_res{};
+                bool ok = gal_win32_try_load_krkr_plugin(
+                    g_game_root.c_str(),
+                    cand.c_str(),
+                    base.c_str(),
+                    &bridge_res
+                );
+                krkr_log(
+                    ok ? GAL_LOG_INFO : GAL_LOG_WARN,
+                    std::string("GalWin32Core .dll bridge (") + base + "): " +
+                        (bridge_res.diagnostic[0] ? bridge_res.diagnostic : (ok ? "ok" : "failed"))
+                );
+                if (ok && bridge_res.v2link_succeeded) {
+                    return true;
+                }
+                break;
+            }
+        }
     }
     return false;
 }

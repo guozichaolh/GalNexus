@@ -714,8 +714,8 @@
       "id": "gal_win32_core",
       "camp": "Tier2-Win32",
       "phase": 7,
-      "batch": "7A",
-      "status": "approved_7a",
+      "batch": "7B",
+      "status": "approved_7b",
       "integration": "galcoreabi_xcframework",
       "core_name": "GalCoreWin32",
       "register_symbol": "gal_core_win32_register",
@@ -724,7 +724,7 @@
       "ref": "7c9243072755da54054bcaa9e1351371af638ded",
       "commit": "7c9243072755da54054bcaa9e1351371af638ded",
       "license": "Apache-2.0",
-      "audit_status": "approved_7a",
+      "audit_status": "approved_7b",
       "companion_repos": [
         {
           "name": "blink",
@@ -733,7 +733,7 @@
           "commit": "3d3a07397852136ed24ca39e2b88838f7a2ca979",
           "tag": "1.1.0",
           "license": "ISC",
-          "role": "phase7b_jit_backend"
+          "role": "phase7b_jit_backend_active"
         },
         {
           "name": "box64",
@@ -750,7 +750,7 @@
           "audit_status": "rejected_in_rfc"
         }
       ],
-      "notes": "Phase 7A Tier 2 systemless Win32 HLE (retrowin32 x86-32 + Locale Emulator CP932/936/950 + Clean mmap + Virtual Registry/INI + GDI/TextHook + MCI->FFmpeg); Phase 7B adds Blink ARM64 JIT backend."
+      "notes": "Phase 7B Tier 2 systemless Win32 HLE (retrowin32 x86-32 + jart/blink ARM64 JIT-First + seamless non-JIT fallback + ANGLE Metal D3D8/9 + shell32/xaudio2/quartz + KiriKiri .dll bridge)."
     },
     {
       "id": "gal_droid_core",

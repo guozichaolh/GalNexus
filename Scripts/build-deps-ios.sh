@@ -126,10 +126,15 @@ for eng in data["engines"]:
         print("yuris_kernel")
         print(eng["repo"])
         print(eng["ref"])
-    elif eid == "gal_win32_core" and eng.get("batch") == "7A":
+    elif eid == "gal_win32_core" and eng.get("batch") in ("7A", "7B"):
         print("retrowin32")
         print(eng.get("repo") or eng["upstream_reference"])
         print(eng["ref"])
+        for comp in eng.get("companion_repos", []):
+            if comp.get("name") == "blink":
+                print("blink")
+                print(comp["repo"])
+                print(comp["ref"])
 PY
 }
 
@@ -342,6 +347,7 @@ python3 "${ROOT_DIR}/Scripts/patch-mkxpz-ios.py" "${WORK_DIR}/src/mkxp_z"
 python3 "${ROOT_DIR}/Scripts/patch-artemis-ios.py" "${WORK_DIR}/src/artemis_compat"
 python3 "${ROOT_DIR}/Scripts/patch-siglus-ios.py" "${WORK_DIR}/src/siglus_rs"
 python3 "${ROOT_DIR}/Scripts/patch-retrowin32-ios.py" "${WORK_DIR}/src/retrowin32"
+python3 "${ROOT_DIR}/Scripts/patch-blink-ios.py" "${WORK_DIR}/src/blink"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2501,8 +2507,8 @@ build_slice() {
     "${bdir}/yuris_c/libgal_yuris_c.a" \
     "${rust_target_dir_yuris}/${rust_target}/release/libyu_host_ios.a"
 
-  # Phase 7A build rev: 2
-  # 7A.1: GalWin32Core (evmar/retrowin32 x86-32 HLE + Locale Emulator + Clean mmap + FFmpeg MCI)
+  # Phase 7B build rev: 1
+  # 7B: GalWin32Core (evmar/retrowin32 x86-32 HLE + jart/blink ARM64 JIT-First + ANGLE D3D8/9 + KiriKiri DLL bridge)
   local rust_target_dir_win32="${bdir}/rust-target-win32"
   env \
     -u MACOSX_DEPLOYMENT_TARGET \
@@ -2517,14 +2523,53 @@ build_slice() {
     cargo build --release --manifest-path "${ROOT_DIR}/Cores/GalCoreWin32/Cargo.toml" \
       --target "${rust_target}" --target-dir "${rust_target_dir_win32}"
 
-  mkdir -p "${bdir}/win32_c"
+  mkdir -p "${bdir}/win32_c" "${bdir}/blink_objs"
+  local blink_dir="${WORK_DIR}/src/blink"
+  local blink_cflags=(-arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -DNDEBUG -std=gnu11 -fvisibility=hidden -fno-common -I"${blink_dir}")
+  local blink_srcs=(
+    address.c alu.c alu1.c alu2.c alui.c bcd.c bit.c bitscan.c bmi1.c bmi2.c
+    breg.c bus.c clmul.c cmpxchg.c cpuid.c crc32.c cvt.c deps.c divmul.c dll.c
+    dubble.c errfd.c errno.c fds.c flag.c flags.c fpu.c fspath.c fusion.c
+    gal_ios_shims.c high.c instruction.c jit.c jitflush.c legacy.c log.c
+    machine.c map.c memory.c memorymalloc.c metal.c mmx.c modrm.c mxcsr.c
+    op101.c path.c pml4t.c ppc.c pte32.c random.c rdrand.c reset.c smc.c
+    sse.c sse2.c sse41.c sse42.c ssefloat.c ssemov.c stack.c startdir.c
+    stats.c string.c throw.c time.c timespec.c uop.c vigna.c x86.c
+    x86error.c x87.c x87math.c xadd.c xchg.c xlat.c xmmtype.c
+  )
+  local blink_objs=()
+  for bsrc in "${blink_srcs[@]}"; do
+    local bobj="${bdir}/blink_objs/${bsrc%.c}.o"
+    if [[ "${bsrc}" == "uop.c" || "${bsrc}" == "x86.c" ]]; then
+      "${cc_bin}" "${blink_cflags[@]}" -fno-jump-tables -c "${blink_dir}/blink/${bsrc}" -o "${bobj}"
+    else
+      "${cc_bin}" "${blink_cflags[@]}" -c "${blink_dir}/blink/${bsrc}" -o "${bobj}"
+    fi
+    blink_objs+=("${bobj}")
+  done
+
+  local angle_inc="${WORK_DIR}/src/angle-ios/include"
   "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
     -fvisibility=hidden -fno-common \
     -I"${ROOT_DIR}/CoreABI/include" \
     -I"${sysroot}/include" \
     -I"${sysroot}/include/freetype2" \
     -c "${ROOT_DIR}/Cores/GalCoreWin32/gal_core_win32.c" -o "${bdir}/win32_c/gal_core_win32.o"
-  "${ar_bin}" rcs "${bdir}/win32_c/libgal_win32_c.a" "${bdir}/win32_c/gal_core_win32.o"
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -DNDEBUG -std=gnu11 \
+    -fvisibility=hidden -fno-common \
+    -I"${ROOT_DIR}/Cores/GalCoreWin32" \
+    -I"${blink_dir}" \
+    -c "${ROOT_DIR}/Cores/GalCoreWin32/gal_blink_bridge.c" -o "${bdir}/win32_c/gal_blink_bridge.o"
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common \
+    -I"${angle_inc}" \
+    -c "${ROOT_DIR}/Cores/GalCoreWin32/gal_win32_d3d_angle.c" -o "${bdir}/win32_c/gal_win32_d3d_angle.o"
+
+  "${ar_bin}" rcs "${bdir}/win32_c/libgal_win32_c.a" \
+    "${bdir}/win32_c/gal_core_win32.o" \
+    "${bdir}/win32_c/gal_blink_bridge.o" \
+    "${bdir}/win32_c/gal_win32_d3d_angle.o" \
+    "${blink_objs[@]}"
   "${ranlib_bin}" "${bdir}/win32_c/libgal_win32_c.a"
   merge_static_archives "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/merge_win32" \
     "${bdir}/win32_c/libgal_win32_c.a" \

@@ -1,7 +1,9 @@
 #include "gal_core_abi.h"
+#include "gal_jit_probe.h"
 #include "gal_media.h"
 #include "gal_mmap.h"
 #include "gal_native_cores.h"
+#include "gal_win32_bridge.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -317,6 +319,19 @@ extern void gal_win32_rs_set_text_hook(GalWin32Handle *ptr, bool enabled);
 extern void gal_win32_rs_set_encoding(GalWin32Handle *ptr, const char *encoding);
 extern const char *gal_win32_rs_last_error(const GalWin32Handle *ptr);
 extern void gal_win32_rs_destroy(GalWin32Handle *ptr);
+extern bool gal_win32_rs_load_krkr_plugin(
+    const char *game_root,
+    const char *dll_path,
+    const char *plugin_name,
+    bool *out_loaded,
+    bool *out_v2link_ok,
+    int32_t *out_hr,
+    uint32_t *out_exports,
+    uint32_t *out_queries,
+    char *out_diag,
+    size_t out_diag_cap
+);
+extern void gal_win32_rs_reset_krkr_plugins(void);
 
 /* ========================================================================= */
 /* GalCoreABI C99 VTable Bridge                                              */
@@ -363,9 +378,12 @@ static gal_result_t win32_init(const gal_core_init_config_t *config, void **out_
         free(w);
         return GAL_ERR_NO_MEMORY;
     }
+    gal_jit_probe_result_t probe;
+    gal_jit_probe(&probe);
+    bool effective_jit = config->jit_available && probe.jit_available_direct;
     gal_win32_rs_notify_jit(
         w->rust_handle,
-        config->jit_available,
+        effective_jit,
         config->jit_enabled,
         config->jit_code_cache_limit_mb
     );
@@ -453,7 +471,37 @@ static uint32_t win32_audio_callback(
 static void win32_notify_jit_changed(void *ctx, bool jit_available, bool jit_enabled, uint32_t cache_limit_mb) {
     if (!ctx) return;
     gal_win32_wrapper_t *w = (gal_win32_wrapper_t *)ctx;
-    gal_win32_rs_notify_jit(w->rust_handle, jit_available, jit_enabled, cache_limit_mb);
+    gal_jit_probe_result_t probe;
+    gal_jit_probe(&probe);
+    gal_win32_rs_notify_jit(w->rust_handle, jit_available && probe.jit_available_direct, jit_enabled, cache_limit_mb);
+}
+
+static bool win32_krkr_plugin_loader(
+    const char *game_root_path,
+    const char *dll_path,
+    const char *plugin_name,
+    gal_win32_krkr_plugin_result_t *out_result,
+    void *userdata
+) {
+    (void)userdata;
+    if (!out_result) return false;
+    return gal_win32_rs_load_krkr_plugin(
+        game_root_path,
+        dll_path,
+        plugin_name,
+        &out_result->loaded,
+        &out_result->v2link_succeeded,
+        &out_result->v2link_hr,
+        &out_result->export_count,
+        &out_result->queries_handled,
+        out_result->diagnostic,
+        sizeof(out_result->diagnostic)
+    );
+}
+
+static void win32_krkr_plugin_reset(void *userdata) {
+    (void)userdata;
+    gal_win32_rs_reset_krkr_plugins();
 }
 
 static void win32_set_text_hook(void *ctx, bool enabled) {
@@ -482,12 +530,12 @@ static const gal_core_vtable_t g_win32_vtable = {
     GAL_CORE_ABI_VERSION,
     {
         "galnexus.win32",
-        "GalWin32Core (retrowin32 HLE + LocaleEmu)",
-        "0.7.0-retrowin32",
+        "GalWin32Core (Blink ARM64 JIT + retrowin32 HLE + ANGLE D3D)",
+        "0.7.5-retrowin32-blink",
         "Apache-2.0",
         GAL_ENGINE_WINDOWS_PE,
         GAL_JIT_BACKEND_EXPERIMENTAL_X86,
-        false,
+        true,
         true
     },
     win32_init,
@@ -507,5 +555,10 @@ static const gal_core_vtable_t g_win32_vtable = {
 };
 
 GAL_API gal_result_t gal_core_win32_register(void) {
+    gal_win32_register_krkr_plugin_bridge(
+        win32_krkr_plugin_loader,
+        win32_krkr_plugin_reset,
+        NULL
+    );
     return gal_core_register_vtable(&g_win32_vtable);
 }

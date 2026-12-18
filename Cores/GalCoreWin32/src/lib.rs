@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use win32::host::{
     Audio, AudioCallback, File, FileOptions, FileSystem, Host, Message, MessageDetail, MouseButton,
@@ -12,8 +12,9 @@ use win32::host::{
 };
 use win32::{ERROR, Machine, RECT, Status, WindowsPath, WindowsPathBuf, trace};
 use win32_winapi::encoding::{
-    clear_galnexus_session_hooks, set_active_codepage, set_mci_command_callback,
-    set_registry_save_path, set_text_hook_callback, set_text_raster_callback,
+    D3dCmd, clear_galnexus_session_hooks, set_active_codepage, set_d3d_command_callback,
+    set_mci_command_callback, set_registry_save_path, set_text_hook_callback,
+    set_text_raster_callback,
 };
 
 unsafe extern "C" {
@@ -67,6 +68,293 @@ unsafe extern "C" {
         a: u8,
     ) -> i32;
     fn gal_win32_c_ft_close(ctx: *mut c_void);
+
+    fn gal_blink_create(
+        guest_mem: *mut u8,
+        guest_mem_len: u64,
+        jit_permitted: bool,
+        jit_cache_bytes: usize,
+    ) -> *mut c_void;
+    fn gal_blink_destroy(ctx: *mut c_void);
+    fn gal_blink_set_jit_enabled(ctx: *mut c_void, enabled: bool);
+    fn gal_blink_run_slice(
+        ctx: *mut c_void,
+        state: *mut GalBlinkCpuState,
+        block_budget: u32,
+        err_buf: *mut c_char,
+        err_cap: usize,
+    ) -> i32;
+    fn gal_blink_get_stats(
+        ctx: *const c_void,
+        out_jit_mapped: *mut bool,
+        out_jit_bytes: *mut usize,
+        out_paths_built: *mut u64,
+        out_jit_active: *mut bool,
+    );
+
+    fn gal_win32_d3d_create(width: u32, height: u32) -> *mut c_void;
+    fn gal_win32_d3d_resize(d: *mut c_void, width: u32, height: u32);
+    fn gal_win32_d3d_set_viewport(d: *mut c_void, x: i32, y: i32, w: u32, h: u32);
+    fn gal_win32_d3d_clear(d: *mut c_void, argb: u32);
+    fn gal_win32_d3d_upload_texture(
+        d: *mut c_void,
+        tex_id: u32,
+        width: u32,
+        height: u32,
+        rgba: *const u8,
+        rgba_len: usize,
+    );
+    fn gal_win32_d3d_destroy_texture(d: *mut c_void, tex_id: u32);
+    fn gal_win32_d3d_draw_vertices(
+        d: *mut c_void,
+        tex_id: u32,
+        verts: *const c_void,
+        vert_count: usize,
+    );
+    fn gal_win32_d3d_present(d: *mut c_void) -> bool;
+    fn gal_win32_d3d_dimensions(d: *const c_void, out_w: *mut u32, out_h: *mut u32);
+    fn gal_win32_d3d_pixels(d: *const c_void, out_len: *mut usize) -> *const u8;
+    fn gal_win32_d3d_is_angle_active(d: *const c_void) -> bool;
+    fn gal_win32_d3d_destroy(d: *mut c_void);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GalBlinkCpuState {
+    eax: u32,
+    ecx: u32,
+    edx: u32,
+    ebx: u32,
+    esp: u32,
+    ebp: u32,
+    esi: u32,
+    edi: u32,
+    eip: u32,
+    eflags: u32,
+    fs_base: u32,
+    xmm: [[u8; 16]; 8],
+    fpu_st: [f64; 8],
+    fpu_st_top: i32,
+    fpu_cw: u16,
+    fpu_sw: u16,
+    fpu_sync_valid: bool,
+}
+
+impl Default for GalBlinkCpuState {
+    fn default() -> Self {
+        Self {
+            eax: 0,
+            ecx: 0,
+            edx: 0,
+            ebx: 0,
+            esp: 0,
+            ebp: 0,
+            esi: 0,
+            edi: 0,
+            eip: 0,
+            eflags: 0x00000202,
+            fs_base: 0,
+            xmm: [[0u8; 16]; 8],
+            fpu_st: [0.0; 8],
+            fpu_st_top: 8,
+            fpu_cw: 0x037f,
+            fpu_sw: 0,
+            fpu_sync_valid: false,
+        }
+    }
+}
+
+struct D3dBridgeState {
+    d3d_ptr: usize,
+    frame: Arc<Mutex<SharedFrameState>>,
+    logged_backend: bool,
+}
+
+impl Drop for D3dBridgeState {
+    fn drop(&mut self) {
+        if self.d3d_ptr != 0 {
+            unsafe { gal_win32_d3d_destroy(self.d3d_ptr as *mut c_void) };
+            self.d3d_ptr = 0;
+        }
+    }
+}
+
+fn handle_d3d_command(state: &Mutex<D3dBridgeState>, shared: &SharedContext, cmd: &D3dCmd<'_>) {
+    let mut guard = state.lock().unwrap();
+    match cmd {
+        D3dCmd::CreateDevice { width, height } => {
+            if guard.d3d_ptr != 0 {
+                unsafe { gal_win32_d3d_destroy(guard.d3d_ptr as *mut c_void) };
+                guard.d3d_ptr = 0;
+            }
+            let ptr = unsafe { gal_win32_d3d_create(*width, *height) };
+            guard.d3d_ptr = ptr as usize;
+            if !guard.logged_backend && ptr != 0usize as *mut c_void {
+                let angle_ok = unsafe { gal_win32_d3d_is_angle_active(ptr) };
+                guard.logged_backend = true;
+                shared.log_msg(
+                    1,
+                    &format!(
+                        "Win32 D3D device created ({}x{}, backend={})",
+                        width,
+                        height,
+                        if angle_ok { "ANGLE-Metal-GLES2" } else { "Software-GLES-Fallback" }
+                    ),
+                );
+            }
+        }
+        D3dCmd::ResetDevice { width, height } => {
+            if guard.d3d_ptr != 0 {
+                unsafe { gal_win32_d3d_resize(guard.d3d_ptr as *mut c_void, *width, *height) };
+            } else {
+                guard.d3d_ptr = unsafe { gal_win32_d3d_create(*width, *height) } as usize;
+            }
+        }
+        D3dCmd::DestroyDevice => {
+            if guard.d3d_ptr != 0 {
+                unsafe { gal_win32_d3d_destroy(guard.d3d_ptr as *mut c_void) };
+                guard.d3d_ptr = 0;
+            }
+        }
+        D3dCmd::Clear { argb } => {
+            if guard.d3d_ptr != 0 {
+                unsafe { gal_win32_d3d_clear(guard.d3d_ptr as *mut c_void, *argb) };
+            }
+        }
+        D3dCmd::SetViewport { x, y, width, height } => {
+            if guard.d3d_ptr != 0 {
+                unsafe {
+                    gal_win32_d3d_set_viewport(guard.d3d_ptr as *mut c_void, *x, *y, *width, *height);
+                }
+            }
+        }
+        D3dCmd::UploadTexture { tex_id, width, height, rgba } => {
+            if guard.d3d_ptr != 0 {
+                unsafe {
+                    gal_win32_d3d_upload_texture(
+                        guard.d3d_ptr as *mut c_void,
+                        *tex_id,
+                        *width,
+                        *height,
+                        rgba.as_ptr(),
+                        rgba.len(),
+                    );
+                }
+            }
+        }
+        D3dCmd::DestroyTexture { tex_id } => {
+            if guard.d3d_ptr != 0 {
+                unsafe { gal_win32_d3d_destroy_texture(guard.d3d_ptr as *mut c_void, *tex_id) };
+            }
+        }
+        D3dCmd::DrawVertices { tex_id, prim_type: _, vertices } => {
+            if guard.d3d_ptr != 0 && !vertices.is_empty() {
+                unsafe {
+                    gal_win32_d3d_draw_vertices(
+                        guard.d3d_ptr as *mut c_void,
+                        *tex_id,
+                        vertices.as_ptr() as *const c_void,
+                        vertices.len(),
+                    );
+                }
+            }
+        }
+        D3dCmd::Present => {
+            if guard.d3d_ptr != 0 && unsafe { gal_win32_d3d_present(guard.d3d_ptr as *mut c_void) } {
+                let mut w = 0u32;
+                let mut h = 0u32;
+                let mut byte_len = 0usize;
+                unsafe {
+                    gal_win32_d3d_dimensions(guard.d3d_ptr as *const c_void, &mut w, &mut h);
+                }
+                let px = unsafe { gal_win32_d3d_pixels(guard.d3d_ptr as *const c_void, &mut byte_len) };
+                if !px.is_null() && w > 0 && h > 0 && byte_len >= (w as usize * h as usize * 4) {
+                    let src = unsafe { std::slice::from_raw_parts(px, (w as usize) * (h as usize) * 4) };
+                    let mut fb = guard.frame.lock().unwrap();
+                    fb.width = w;
+                    fb.height = h;
+                    fb.rgba.resize(src.len(), 0);
+                    fb.rgba.copy_from_slice(src);
+                    fb.dirty = true;
+                }
+            }
+        }
+    }
+}
+
+fn run_machine_quantum(
+    machine: &mut Machine,
+    blink_ptr: usize,
+    xmm_bank: &mut HashMap<u32, [[u8; 16]; 8]>,
+) -> bool {
+    if blink_ptr == 0 {
+        return machine.run();
+    }
+    machine.run_with(|cpu, _mem| {
+        let mut st = GalBlinkCpuState::default();
+        st.eax = cpu.regs.get32(win32::x86::Register::EAX);
+        st.ecx = cpu.regs.get32(win32::x86::Register::ECX);
+        st.edx = cpu.regs.get32(win32::x86::Register::EDX);
+        st.ebx = cpu.regs.get32(win32::x86::Register::EBX);
+        st.esp = cpu.regs.get32(win32::x86::Register::ESP);
+        st.ebp = cpu.regs.get32(win32::x86::Register::EBP);
+        st.esi = cpu.regs.get32(win32::x86::Register::ESI);
+        st.edi = cpu.regs.get32(win32::x86::Register::EDI);
+        st.eip = cpu.regs.eip;
+        st.eflags = cpu.flags.bits() | 0x0000_0202;
+        st.fs_base = cpu.regs.fs_addr;
+        if let Some(saved_xmm) = xmm_bank.get(&st.fs_base) {
+            st.xmm = *saved_xmm;
+        }
+        st.fpu_st = cpu.fpu.st;
+        st.fpu_st_top = cpu.fpu.st_top as i32;
+        st.fpu_cw = 0x037f;
+        st.fpu_sw = cpu.fpu.status.bits();
+        st.fpu_sync_valid = true;
+
+        let mut err_buf = [0u8; 256];
+        let step_rc = unsafe {
+            gal_blink_run_slice(
+                blink_ptr as *mut c_void,
+                &mut st,
+                256,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+
+        cpu.regs.set32(win32::x86::Register::EAX, st.eax);
+        cpu.regs.set32(win32::x86::Register::ECX, st.ecx);
+        cpu.regs.set32(win32::x86::Register::EDX, st.edx);
+        cpu.regs.set32(win32::x86::Register::EBX, st.ebx);
+        cpu.regs.set32(win32::x86::Register::ESP, st.esp);
+        cpu.regs.set32(win32::x86::Register::EBP, st.ebp);
+        cpu.regs.set32(win32::x86::Register::ESI, st.esi);
+        cpu.regs.set32(win32::x86::Register::EDI, st.edi);
+        cpu.regs.eip = st.eip;
+        cpu.flags = win32::x86::Flags::from_bits_retain(st.eflags);
+        xmm_bank.insert(cpu.regs.fs_addr, st.xmm);
+        if st.fpu_sync_valid {
+            cpu.fpu.st = st.fpu_st;
+            cpu.fpu.st_top = st.fpu_st_top.clamp(0, 8) as usize;
+            cpu.fpu.status = win32::x86::FpuStatus::from_bits_retain(st.fpu_sw & !0x3800);
+        }
+
+        match step_rc {
+            1 /* GAL_BLINK_STEP_SYSENTER */ => {
+                cpu.state = win32::x86::CPUState::SysCall;
+            }
+            2 /* GAL_BLINK_STEP_MAGIC_RETURN */ => {
+                cpu.regs.eip = 0xFFFF_FFF0;
+            }
+            3 /* GAL_BLINK_STEP_ERROR */ => {
+                let end = err_buf.iter().position(|&b| b == 0).unwrap_or(err_buf.len());
+                let msg = String::from_utf8_lossy(&err_buf[..end]).into_owned();
+                cpu.state = win32::x86::CPUState::Error(msg);
+            }
+            _ => {}
+        }
+    })
 }
 
 pub type LogCb = Option<extern "C" fn(level: i32, msg: *const c_char, userdata: usize)>;
@@ -1042,6 +1330,9 @@ pub struct GalWin32Handle {
     machine: Option<Box<Machine>>,
     shared: Option<SharedContext>,
     font_raster: Option<Arc<FontRasterState>>,
+    blink_ctx: usize,
+    d3d_state: Option<Arc<Mutex<D3dBridgeState>>>,
+    xmm_bank: HashMap<u32, [[u8; 16]; 8]>,
     last_error: Option<CString>,
     exited: bool,
 }
@@ -1121,6 +1412,9 @@ pub extern "C" fn gal_win32_rs_create(
         machine: None,
         shared: None,
         font_raster: None,
+        blink_ctx: 0,
+        d3d_state: None,
+        xmm_bank: HashMap::new(),
         last_error: None,
         exited: false,
     });
@@ -1249,11 +1543,40 @@ pub extern "C" fn gal_win32_rs_load(
     let mci_shared = shared.clone();
     set_mci_command_callback(Some(Box::new(move |cmd| handle_mci_command(&mci_shared, cmd))));
 
+    let d3d_state = Arc::new(Mutex::new(D3dBridgeState {
+        d3d_ptr: 0,
+        frame: shared.frame.clone(),
+        logged_backend: false,
+    }));
+    let d3d_cb_state = d3d_state.clone();
+    let d3d_shared = shared.clone();
+    set_d3d_command_callback(Some(Arc::new(move |cmd| {
+        handle_d3d_command(&d3d_cb_state, &d3d_shared, cmd);
+    })));
+    handle.d3d_state = Some(d3d_state);
+
     trace::set_scheme("-");
     let mut machine = Box::new(Machine::new(Box::new(GalWin32Host {
         shared: shared.clone(),
     })));
     machine.set_audio(true);
+
+    let jit_permitted = handle.jit_available.get() && handle.jit_enabled.get();
+    let cache_mb = handle.jit_limit_mb.get().clamp(8, 48) as usize;
+    let blink_ptr = unsafe {
+        gal_blink_create(
+            machine.memory.imp.as_ptr() as *mut u8,
+            machine.memory.imp.len() as u64,
+            jit_permitted,
+            cache_mb * 1024 * 1024,
+        )
+    } as usize;
+    if handle.blink_ctx != 0 {
+        unsafe { gal_blink_destroy(handle.blink_ctx as *mut c_void) };
+    }
+    handle.blink_ctx = blink_ptr;
+    handle.xmm_bank.clear();
+
     let win_cmd = format!("C:\\{}", rel_exe);
     machine.start_exe(win_cmd, None);
 
@@ -1262,7 +1585,7 @@ pub extern "C" fn gal_win32_rs_load(
         if win32::kernel32::get_state(&*machine).image_base != 0 {
             break;
         }
-        if !machine.run() {
+        if !run_machine_quantum(&mut machine, blink_ptr, &mut handle.xmm_bank) {
             if let Status::Error { message } = &machine.emu.status {
                 handle.last_error = CString::new(message.as_str()).ok();
                 return -10;
@@ -1276,13 +1599,30 @@ pub extern "C" fn gal_win32_rs_load(
         return -10;
     }
 
+    let mut b_mapped = false;
+    let mut b_bytes = 0usize;
+    let mut b_paths = 0u64;
+    let mut b_active = false;
+    if blink_ptr != 0 {
+        unsafe {
+            gal_blink_get_stats(
+                blink_ptr as *const c_void,
+                &mut b_mapped,
+                &mut b_bytes,
+                &mut b_paths,
+                &mut b_active,
+            );
+        }
+    }
     shared.log_msg(
         1,
         &format!(
-            "Loaded Win32 PE: {} (JITAvail={}, JITEnabled={}, RingMB={}MB)",
+            "Loaded Win32 PE: {} (BlinkJIT={}, Mapped={}, RingMB={}, Active={}, ReqJIT={})",
             rel_exe,
-            handle.jit_available.get(),
-            handle.jit_enabled.get(),
+            jit_permitted,
+            b_mapped,
+            b_bytes / (1024 * 1024),
+            b_active,
             handle.jit_limit_mb.get()
         ),
     );
@@ -1328,7 +1668,7 @@ pub extern "C" fn gal_win32_rs_step(ptr: *mut GalWin32Handle, delta_ms: u64) -> 
     }
 
     for _ in 0..150_000 {
-        if !machine.run() {
+        if !run_machine_quantum(machine, handle.blink_ctx, &mut handle.xmm_bank) {
             match &machine.emu.status {
                 Status::Blocked => {
                     // Check if audio/timer woke another CPU or deadline passed during long burst
@@ -1696,6 +2036,181 @@ pub extern "C" fn gal_win32_rs_notify_jit(
     handle.jit_available.set(jit_available);
     handle.jit_enabled.set(jit_enabled);
     handle.jit_limit_mb.set(cache_limit_mb);
+    if handle.blink_ctx != 0 {
+        unsafe {
+            gal_blink_set_jit_enabled(handle.blink_ctx as *mut c_void, jit_available && jit_enabled);
+        }
+    }
+}
+
+struct KrkrPluginContainer {
+    game_root: PathBuf,
+    machine: Machine,
+}
+
+// SAFETY: `KrkrPluginContainer` is only held inside `KRKR_CONTAINER`'s `Mutex`,
+// serializing every borrow and preventing concurrent access across threads.
+unsafe impl Send for KrkrPluginContainer {}
+
+static KRKR_CONTAINER: OnceLock<Mutex<Option<KrkrPluginContainer>>> = OnceLock::new();
+
+fn write_diag_cstr(dst: *mut c_char, cap: usize, msg: &str) {
+    if dst.is_null() || cap == 0 {
+        return;
+    }
+    let bytes = msg.as_bytes();
+    let n = bytes.len().min(cap - 1);
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst as *mut u8, n);
+        *dst.add(n) = 0;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gal_win32_rs_load_krkr_plugin(
+    game_root: *const c_char,
+    dll_path: *const c_char,
+    plugin_name: *const c_char,
+    out_loaded: *mut bool,
+    out_v2link_ok: *mut bool,
+    out_hr: *mut i32,
+    out_exports: *mut u32,
+    out_queries: *mut u32,
+    out_diag: *mut c_char,
+    out_diag_cap: usize,
+) -> bool {
+    if !out_loaded.is_null() { unsafe { *out_loaded = false; } }
+    if !out_v2link_ok.is_null() { unsafe { *out_v2link_ok = false; } }
+    if !out_hr.is_null() { unsafe { *out_hr = -1; } }
+    if !out_exports.is_null() { unsafe { *out_exports = 0; } }
+    if !out_queries.is_null() { unsafe { *out_queries = 0; } }
+
+    let Some(dll_str) = cstr_to_string(dll_path) else {
+        write_diag_cstr(out_diag, out_diag_cap, "missing dll_path");
+        return false;
+    };
+    let dll_p = PathBuf::from(&dll_str);
+    if !dll_p.is_file() {
+        write_diag_cstr(out_diag, out_diag_cap, &format!("DLL not found: {dll_str}"));
+        return false;
+    }
+
+    let mut root_p = cstr_to_string(game_root)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dll_p.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("/")));
+    let can_dll = std::fs::canonicalize(&dll_p).unwrap_or_else(|_| dll_p.clone());
+    let can_root = std::fs::canonicalize(&root_p).unwrap_or_else(|_| root_p.clone());
+    let rel = if let Ok(r) = can_dll.strip_prefix(&can_root) {
+        r.to_path_buf()
+    } else {
+        root_p = can_dll.parent().map(|p| p.to_path_buf()).unwrap_or(can_root.clone());
+        can_dll.file_name().map(PathBuf::from).unwrap_or_else(|| can_dll.clone())
+    };
+    let win_dll = format!("C:\\{}", rel.to_string_lossy().replace('/', "\\"));
+
+    let label = cstr_to_string(plugin_name).unwrap_or_else(|| "plugin.dll".to_string());
+    let lock = KRKR_CONTAINER.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().unwrap();
+    let need_recreate = match &*guard {
+        Some(c) => c.game_root != root_p,
+        None => true,
+    };
+    if need_recreate {
+        let overlay_root = root_p.join(".galwin32_krkr_overlay");
+        let _ = std::fs::create_dir_all(&overlay_root);
+        let shared = SharedContext {
+            game_root: root_p.clone(),
+            overlay_root,
+            cwd_rel: Arc::new(Mutex::new(Vec::new())),
+            frame: Arc::new(Mutex::new(SharedFrameState::default())),
+            audio: Arc::new(Mutex::new(SharedAudioState::default())),
+            msg_queue: Arc::new(Mutex::new(VecDeque::new())),
+            has_pending_msg: Arc::new(AtomicBool::new(false)),
+            blocked_until_ms: Arc::new(Mutex::new(None)),
+            waiting_for_msg: Arc::new(AtomicBool::new(false)),
+            elapsed_ms: Arc::new(AtomicU64::new(1)),
+            primary_hwnd: Arc::new(AtomicU32::new(0)),
+            win_width: Arc::new(AtomicU32::new(640)),
+            win_height: Arc::new(AtomicU32::new(480)),
+            mci_slots: Arc::new(Mutex::new(HashMap::new())),
+            logger: None,
+            text_cb: None,
+            userdata: 0,
+            text_hook_enabled: Arc::new(AtomicBool::new(false)),
+        };
+        trace::set_scheme("-");
+        let mut machine = Machine::new_with_mem_size(
+            Box::new(GalWin32Host { shared }),
+            32 << 20,
+        );
+        machine.init_dll_container("C:\\krkr.exe".to_string());
+        *guard = Some(KrkrPluginContainer {
+            game_root: root_p,
+            machine,
+        });
+    }
+
+    let container = guard.as_mut().unwrap();
+    let (hmod, export_count) = match container.machine.load_external_dll_sync(&win_dll, 200_000) {
+        Ok(v) => v,
+        Err(err) => {
+            write_diag_cstr(out_diag, out_diag_cap, &format!("load_dll {label} failed: {err}"));
+            return false;
+        }
+    };
+    if !out_loaded.is_null() { unsafe { *out_loaded = true; } }
+    if !out_exports.is_null() { unsafe { *out_exports = export_count; } }
+
+    let v2link_addr = {
+        let state = win32::kernel32::get_state(&container.machine);
+        state.modules.get(&hmod).and_then(|m| {
+            m.exports
+                .names
+                .get(b"V2Link".as_slice())
+                .or_else(|| m.exports.names.get(b"_V2Link@4".as_slice()))
+                .copied()
+        })
+    };
+
+    let Some(v2_addr) = v2link_addr else {
+        write_diag_cstr(
+            out_diag,
+            out_diag_cap,
+            &format!("DLL loaded ({export_count} exports) but missing V2Link entry point"),
+        );
+        return false;
+    };
+
+    let exporter = win32::gal_synthetic_dlls::create_tvp_function_exporter(&mut container.machine);
+    match container.machine.call_stdcall_sync(v2_addr, vec![exporter], 200_000) {
+        Ok(hr_u32) => {
+            let hr = hr_u32 as i32;
+            let queries = win32::gal_synthetic_dlls::krkr_queries_handled(&container.machine);
+            let ok = hr >= 0;
+            if !out_v2link_ok.is_null() { unsafe { *out_v2link_ok = ok; } }
+            if !out_hr.is_null() { unsafe { *out_hr = hr; } }
+            if !out_queries.is_null() { unsafe { *out_queries = queries; } }
+            write_diag_cstr(
+                out_diag,
+                out_diag_cap,
+                &format!("Win32 bridge loaded {label}: V2Link hr={hr} exports={export_count} tvp_queries={queries}"),
+            );
+            ok
+        }
+        Err(err) => {
+            write_diag_cstr(out_diag, out_diag_cap, &format!("V2Link failed for {label}: {err}"));
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gal_win32_rs_reset_krkr_plugins() {
+    if let Some(lock) = KRKR_CONTAINER.get() {
+        if let Ok(mut guard) = lock.lock() {
+            *guard = None;
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1737,6 +2252,11 @@ pub extern "C" fn gal_win32_rs_destroy(ptr: *mut GalWin32Handle) {
     }
     clear_galnexus_session_hooks();
     let mut boxed = unsafe { Box::from_raw(ptr) };
+    boxed.d3d_state.take();
+    if boxed.blink_ctx != 0 {
+        unsafe { gal_blink_destroy(boxed.blink_ctx as *mut c_void) };
+        boxed.blink_ctx = 0;
+    }
     if let Some(shared) = boxed.shared.take() {
         shared.mci_slots.lock().unwrap().clear();
     }

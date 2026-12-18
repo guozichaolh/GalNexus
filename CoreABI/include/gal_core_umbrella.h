@@ -10,6 +10,7 @@
 #include "gal_sdl_host.h"
 #include "gal_wasm_host.h"
 #include "gal_media.h"
+#include "gal_win32_bridge.h"
 #include "gal_native_cores.h"
 
 #endif /* GAL_CORE_UMBRELLA_H */
