@@ -685,26 +685,30 @@
       "camp": "E",
       "phase": 6,
       "batch": "6B",
-      "integration": "galcoreabi_xcframework_pending_6b",
+      "integration": "galcoreabi_xcframework",
+      "core_name": "GalCoreSiglus",
+      "register_symbol": "gal_core_siglus_register",
       "repo": "https://github.com/xmoezzz/siglus_rs.git",
       "ref": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
       "license": "MPL-2.0",
       "audit_status": "approved_6b",
       "crate": "crates/siglus_scene_vm",
-      "notes": "Rust siglus_scene_vm + wgpu Metal + ios_host.rs audited ready for Phase 6B."
+      "notes": "Rust siglus_scene_vm + wgpu Metal headless/readback + kira + C99 GalCoreABI wrapper."
     },
     {
       "id": "yuris",
       "camp": "E",
       "phase": 6,
       "batch": "6B",
-      "integration": "galcoreabi_xcframework_pending_6b",
+      "integration": "galcoreabi_xcframework",
+      "core_name": "GalCoreYuris",
+      "register_symbol": "gal_core_yuris_register",
       "repo": "https://github.com/NotFaceGUI/yuris-kernel.git",
       "ref": "28eb8a352b8c86f08443f6a668a52da904f49d3d",
       "license": "GPL-3.0-or-later",
       "audit_status": "approved_6b",
       "tag": "v0.6.2",
-      "notes": "Rust kernel + yu-host-ios C ABI + yu-render/soft RGBA8888 + yu-sound + .ypf/.sd audited ready for Phase 6B."
+      "notes": "Rust yuris-kernel + yu-host-ios C ABI + yu-render/soft RGBA8888 + yu-sound + .ypf/.sd wrapped by GalCoreABI."
     },
     {
       "id": "gal_win32_core",

@@ -122,6 +122,10 @@ for eng in data["engines"]:
         print(name_map[eid])
         print(eng.get("repo") or eng["upstream_reference"])
         print(eng["ref"])
+    elif eid == "yuris" and eng.get("batch") == "6B":
+        print("yuris_kernel")
+        print(eng["repo"])
+        print(eng["ref"])
 PY
 }
 
@@ -294,12 +298,22 @@ init_krkr_submodules() {
   done
 }
 
+init_yuris_submodules() {
+  local yuris_dir="${WORK_DIR}/src/yuris_kernel"
+  if [[ -d "${yuris_dir}" && ! -f "${yuris_dir}/yu-emote/Cargo.toml" ]]; then
+    echo "==> Initializing yuris-kernel submodule yu-emote"
+    retry_cmd git -C "${yuris_dir}" submodule update --init --depth 1 --recursive yu-emote 2>/dev/null || \
+      retry_cmd git -C "${yuris_dir}" submodule update --init --recursive yu-emote
+  fi
+}
+
 while IFS= read -r dep && IFS= read -r repo && IFS= read -r ref; do
   clone_dep "$dep" "$repo" "$ref"
 done < <(read_manifest_sources)
 
 init_krkr_submodules
 init_easyrpg_submodules
+init_yuris_submodules
 fetch_angle_ios
 fetch_tarball_dep "fribidi" "configure"
 fetch_tarball_dep "pixman" "meson.options"
@@ -322,6 +336,7 @@ python3 "${ROOT_DIR}/Scripts/patch-ruby-ios.py" "${WORK_DIR}/src/ruby"
 python3 "${ROOT_DIR}/Scripts/patch-xsystem4-ios.py" "${WORK_DIR}/src/xsystem4" "${WORK_DIR}/src/libsys4"
 python3 "${ROOT_DIR}/Scripts/patch-mkxpz-ios.py" "${WORK_DIR}/src/mkxp_z"
 python3 "${ROOT_DIR}/Scripts/patch-artemis-ios.py" "${WORK_DIR}/src/artemis_compat"
+python3 "${ROOT_DIR}/Scripts/patch-siglus-ios.py" "${WORK_DIR}/src/siglus_rs"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2421,6 +2436,66 @@ build_slice() {
     "${bdir}/GalCoreArtemis/artemis-build/libartemis_core.a"
   mv -f "${sysroot}/lib/libGalCoreArtemis.a.merged" "${sysroot}/lib/libGalCoreArtemis.a"
 
+  # Phase 6B build rev: 1
+  local cxx_bin
+  cxx_bin="$(xcrun --sdk "${sdk}" --find clang++)"
+  local rust_target_env="${rust_target//-/_}"
+  local cxx_env_var="CXX_${rust_target_env}"
+  local rust_ar_env="AR_${rust_target_env}"
+  local rust_cflags_env="CFLAGS_${rust_target_env}"
+  local rust_cxxflags_env="CXXFLAGS_${rust_target_env}"
+
+  # 6B.1: SiglusEngine (xmoezzz/siglus_rs crates/siglus_scene_vm + headless wgpu Metal + C99 ABI wrapper)
+  env \
+    -u MACOSX_DEPLOYMENT_TARGET \
+    "SDKROOT=${sdk_path}" \
+    "${dep_target_var}=16.0" \
+    "${cc_env_var}=${cc_bin}" \
+    "${cxx_env_var}=${cxx_bin}" \
+    "${rust_ar_env}=${ar_bin}" \
+    "${rust_cflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "${rust_cxxflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=${sdk_path}" \
+    cargo build --release --manifest-path "${ROOT_DIR}/Cores/GalCoreSiglus/Cargo.toml" \
+      --target "${rust_target}" --target-dir "${rust_target_dir}"
+
+  mkdir -p "${bdir}/siglus_c" "${bdir}/yuris_c"
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common -I"${ROOT_DIR}/CoreABI/include" \
+    -c "${ROOT_DIR}/Cores/GalCoreSiglus/gal_core_siglus.c" -o "${bdir}/siglus_c/gal_core_siglus.o"
+  "${ar_bin}" rcs "${bdir}/siglus_c/libgal_siglus_c.a" "${bdir}/siglus_c/gal_core_siglus.o"
+  "${ranlib_bin}" "${bdir}/siglus_c/libgal_siglus_c.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/merge_siglus" \
+    "${bdir}/siglus_c/libgal_siglus_c.a" \
+    "${rust_target_dir}/${rust_target}/release/libgal_core_siglus.a"
+
+  # 6B.2: YU-RIS (NotFaceGUI/yuris-kernel yu-host-ios + C99 ABI wrapper)
+  local rust_target_dir_yuris="${bdir}/rust-target-yuris"
+  env \
+    -u MACOSX_DEPLOYMENT_TARGET \
+    "SDKROOT=${sdk_path}" \
+    "${dep_target_var}=16.0" \
+    "${cc_env_var}=${cc_bin}" \
+    "${cxx_env_var}=${cxx_bin}" \
+    "${rust_ar_env}=${ar_bin}" \
+    "${rust_cflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "${rust_cxxflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=${sdk_path}" \
+    "CARGO_PROFILE_RELEASE_LTO=thin" \
+    "CARGO_PROFILE_RELEASE_STRIP=false" \
+    cargo build --release --manifest-path "${WORK_DIR}/src/yuris_kernel/Cargo.toml" \
+      -p yu-host-ios --target "${rust_target}" --target-dir "${rust_target_dir_yuris}"
+
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common -I"${ROOT_DIR}/CoreABI/include" \
+    -I"${WORK_DIR}/src/yuris_kernel/crates/yu-platform/host-ios/include" \
+    -c "${ROOT_DIR}/Cores/GalCoreYuris/gal_core_yuris.c" -o "${bdir}/yuris_c/gal_core_yuris.o"
+  "${ar_bin}" rcs "${bdir}/yuris_c/libgal_yuris_c.a" "${bdir}/yuris_c/gal_core_yuris.o"
+  "${ranlib_bin}" "${bdir}/yuris_c/libgal_yuris_c.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/merge_yuris" \
+    "${bdir}/yuris_c/libgal_yuris_c.a" \
+    "${rust_target_dir_yuris}/${rust_target}/release/libyu_host_ios.a"
+
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
@@ -2435,6 +2510,8 @@ build_slice() {
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreBGI.a" "${bdir}/loc_bgi" "_gal_core_bgi_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreCatSystem2.a" "${bdir}/loc_cs2" "_gal_core_catsystem2_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/loc_artemis" "_gal_core_artemis_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/loc_siglus" "_gal_core_siglus_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/loc_yuris" "_gal_core_yuris_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -2451,6 +2528,8 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreBGI.a" "${bdir}/nm_bgi.txt" "require_any" "_gal_core_bgi_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreCatSystem2.a" "${bdir}/nm_cs2.txt" "require_any" "_gal_core_catsystem2_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/nm_artemis.txt" "require_any" "_gal_core_artemis_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/nm_siglus.txt" "require_any" "_gal_core_siglus_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/nm_yuris.txt" "require_any" "_gal_core_yuris_register"
 }
 
 build_host_icu_once
@@ -2545,6 +2624,16 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreArtemis.a" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreArtemis.a" \
   -output "${XCF_DIR}/GalCoreArtemis.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreSiglus.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreSiglus.a" \
+  -output "${XCF_DIR}/GalCoreSiglus.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreYuris.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreYuris.a" \
+  -output "${XCF_DIR}/GalCoreYuris.xcframework"
 
 echo "==> Copying ANGLE Metal XCFrameworks (libEGL.xcframework & libGLESv2.xcframework)"
 cp -R "${WORK_DIR}/src/angle-ios/libEGL.xcframework" "${XCF_DIR}/libEGL.xcframework"

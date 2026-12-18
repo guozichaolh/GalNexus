@@ -1,0 +1,19 @@
+[package]
+name = "gal_core_siglus"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+
+[lib]
+name = "gal_core_siglus"
+crate-type = ["staticlib"]
+
+[dependencies]
+siglus_scene_vm = { path = "../../.deps-work/src/siglus_rs/crates/siglus_scene_vm" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = false
