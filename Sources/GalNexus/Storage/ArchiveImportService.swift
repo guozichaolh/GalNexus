@@ -133,6 +133,18 @@ public final class ArchiveImportService: ObservableObject {
                 }
 
                 let fm = FileManager.default
+                // Tier 3 True-Android APK: preserve base.apk untouched for Clean mmap without 2x disk unpack
+                if let apk = preAPKDetection,
+                   !apk.isAPKHijack,
+                   apk.engine.camp == .tier3Android,
+                   archiveExt == "apk" {
+                    try fm.createDirectory(at: finalURL, withIntermediateDirectories: true)
+                    let destAPK = finalURL.appendingPathComponent("base.apk")
+                    try fm.copyItem(at: archiveURL, to: destAPK)
+                    try? fm.removeItem(at: stageURL)
+                    return
+                }
+
                 try fm.createDirectory(at: stageURL, withIntermediateDirectories: true)
 
                 var errBuf = [CChar](repeating: 0, count: 512)

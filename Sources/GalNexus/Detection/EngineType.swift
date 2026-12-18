@@ -209,7 +209,10 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         self == .bgiEthornell ||
         self == .siglus ||
         self == .yuris ||
-        self == .windowsPE
+        self == .windowsPE ||
+        self == .androidUnity ||
+        self == .androidGodot ||
+        self == .androidNativeAPK
     }
 
     public var targetPhaseLabel: String {
@@ -228,7 +231,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
             return "Phase 6 · 已就绪"
         case .reserved: return "Phase 6"
         case .tier2Win32: return "Phase 7 · 已就绪"
-        case .tier3Android: return "Phase 8 · GalDroidCore"
+        case .tier3Android: return "Phase 8 · 已就绪"
         case .unknown: return "请手动指定引擎"
         }
     }

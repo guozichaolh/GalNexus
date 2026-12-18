@@ -101,6 +101,11 @@ public enum EngineDetector {
             return res
         }
 
+        // 4. Fallback: Tier 3 True-Android APK directory (Clean mmap base.apk or unpacked APK)
+        if let res = detectAndroidDirectory(index: index) {
+            return res
+        }
+
         return EngineDetectionResult(engine: .unknown, confidence: 0.0, evidence: ["未命中已知引擎目录或文件头魔数"])
     }
 
@@ -826,6 +831,19 @@ public enum EngineDetector {
 
         // Check rootURL fallback unused warning avoidance
         _ = rootURL
+        return nil
+    }
+
+    private static func detectAndroidDirectory(index: DirectoryIndex) -> EngineDetectionResult? {
+        if let baseAPK = index.allFilesLower["base.apk"] ?? index.allFilesLower.first(where: { $0.key.hasSuffix(".apk") })?.value {
+            return detectAPK(at: baseAPK)
+        }
+        let entries = Array(index.allFilesLower.keys)
+        if index.allFilesLower["androidmanifest.xml"] != nil ||
+           entries.contains(where: { $0.hasSuffix(".dex") }) ||
+           entries.contains(where: { $0.hasPrefix("lib/arm64-v8a/") || $0.hasPrefix("lib/armeabi-v7a/") }) {
+            return detectArchiveEntries(entries)
+        }
         return nil
     }
 

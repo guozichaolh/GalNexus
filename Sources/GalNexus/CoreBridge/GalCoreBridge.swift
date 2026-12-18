@@ -77,6 +77,7 @@ public final class GalCoreBridge: ObservableObject {
         _ = gal_core_siglus_register()
         _ = gal_core_yuris_register()
         _ = gal_core_win32_register()
+        _ = gal_core_droid_register()
     }
 
     public func probeWAMRSandbox() {

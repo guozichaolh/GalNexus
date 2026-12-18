@@ -114,8 +114,10 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreSiglus.xcframework",
         "prebuilt/xcframeworks/GalCoreYuris.xcframework",
         "prebuilt/xcframeworks/GalCoreWin32.xcframework",
+        "prebuilt/xcframeworks/GalCoreDroid.xcframework",
         "prebuilt/xcframeworks/libEGL.xcframework",
         "prebuilt/xcframeworks/libGLESv2.xcframework",
+        "prebuilt/xcframeworks/MoltenVK.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
         "prebuilt/resources/renpy_runtime.zip",
         "prebuilt/resources/ruby_stdlib.zip",
@@ -169,10 +171,10 @@ def strip_line_comments(src: str) -> str:
 
 
 def check_no_premature_tier2_tier3_code() -> None:
-    forbidden_dirs = ["box86", "box64", "qemu", "wine", "twoyi", "dynarmic", "MoltenVK"]
-    for name in forbidden_dirs:
+    forbidden_os_images = ["qemu", "wine", "twoyi", "bochs"]
+    for name in forbidden_os_images:
         if (ROOT / "Sources" / name).exists() or (ROOT / "CoreABI" / name).exists() or (ROOT / name).exists():
-            fail(f"Premature Phase 7/8 directory found before Phases 1-6 complete: {name}")
+            fail(f"Forbidden full OS image/container directory found: {name}")
 
 
 def check_swift_and_c_rules() -> None:
@@ -240,6 +242,7 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreWin32" / "Cargo.toml",
         ROOT / "Cores" / "GalCoreWin32" / "src" / "lib.rs",
         ROOT / "Cores" / "GalCoreWin32" / "gal_core_win32.c",
+        ROOT / "Cores" / "GalCoreDroid" / "gal_core_droid.c",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Scripts" / "patch-xsystem35-ios.py",
@@ -250,8 +253,10 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Scripts" / "patch-artemis-ios.py",
         ROOT / "Scripts" / "patch-siglus-ios.py",
         ROOT / "Scripts" / "patch-retrowin32-ios.py",
+        ROOT / "Scripts" / "patch-husk-ios.py",
         ROOT / "docs" / "Phase6-Upstream-Audit.md",
         ROOT / "docs" / "RFC-Phase7-Win32Core.md",
+        ROOT / "docs" / "RFC-Phase8-DroidCore.md",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
@@ -274,6 +279,7 @@ def check_swift_and_c_rules() -> None:
         "gal_core_siglus_register",
         "gal_core_yuris_register",
         "gal_core_win32_register",
+        "gal_core_droid_register",
     ]:
         if req_reg not in native_hdr:
             fail(f"CoreABI/include/gal_native_cores.h missing {req_reg}")

@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.7.5"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.8.0"
+    CURRENT_PROJECT_VERSION: "10"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -72,21 +72,30 @@ targets:
         embed: false
       - framework: prebuilt/xcframeworks/GalCoreWin32.xcframework
         embed: false
+      - framework: prebuilt/xcframeworks/GalCoreDroid.xcframework
+        embed: false
       - framework: prebuilt/xcframeworks/libEGL.xcframework
         embed: true
       - framework: prebuilt/xcframeworks/libGLESv2.xcframework
+        embed: true
+      - framework: prebuilt/xcframeworks/MoltenVK.xcframework
         embed: true
       - framework: prebuilt/xcframeworks/GalSharedDeps.xcframework
         embed: false
       - sdk: libc++.tbd
       - sdk: libbz2.tbd
       - sdk: libiconv.tbd
+      - sdk: libz.tbd
+      - sdk: libresolv.tbd
+      - sdk: libsqlite3.tbd
+      - sdk: Accelerate.framework
       - sdk: AudioToolbox.framework
       - sdk: AVFoundation.framework
       - sdk: CoreAudio.framework
       - sdk: CoreFoundation.framework
       - sdk: CoreGraphics.framework
       - sdk: CoreHaptics.framework
+      - sdk: CoreMedia.framework
       - sdk: CoreMotion.framework
       - sdk: CoreText.framework
       - sdk: CoreVideo.framework
@@ -97,6 +106,8 @@ targets:
       - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: IOSurface.framework
+      - sdk: VideoToolbox.framework
+      - sdk: WebKit.framework
       - sdk: OpenGLES.framework
     settings:
       base:
