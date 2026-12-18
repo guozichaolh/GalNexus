@@ -535,7 +535,7 @@ static const gal_core_vtable_t g_win32_vtable = {
         "Apache-2.0",
         GAL_ENGINE_WINDOWS_PE,
         GAL_JIT_BACKEND_EXPERIMENTAL_X86,
-        true,
+        false,
         true
     },
     win32_init,

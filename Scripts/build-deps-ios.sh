@@ -2507,7 +2507,7 @@ build_slice() {
     "${bdir}/yuris_c/libgal_yuris_c.a" \
     "${rust_target_dir_yuris}/${rust_target}/release/libyu_host_ios.a"
 
-  # Phase 7B build rev: 1
+  # Phase 7B build rev: 2
   # 7B: GalWin32Core (evmar/retrowin32 x86-32 HLE + jart/blink ARM64 JIT-First + ANGLE D3D8/9 + KiriKiri DLL bridge)
   local rust_target_dir_win32="${bdir}/rust-target-win32"
   env \

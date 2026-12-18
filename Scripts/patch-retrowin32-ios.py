@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 
-MARKER = "GALNEXUS_RETROWIN32_PATCHED_V5"
+MARKER = "GALNEXUS_RETROWIN32_PATCHED_V6"
 
 
 def replace_once(src: str, target: str, replacement: str, label: str) -> str:
@@ -2106,7 +2106,7 @@ pub fn mciSendCommandA(
             state.init_process(&self.memory, retrowin32_syscall, cmdline);
         }
         use win32_system::System;
-        self.new_thread(false, 0x40000, 0, &[]);
+        self.new_thread(true, 0x40000, 0, &[]);
     }
 
     /// Synchronously load a PE DLL (including DllMain) inside an initialized container.

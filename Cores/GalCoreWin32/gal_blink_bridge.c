@@ -159,7 +159,6 @@ gal_blink_ctx_t *gal_blink_create(
     gal_blink_ctx_t *ctx = (gal_blink_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
         FreeMachine(m);
-        FreeSystem(sys);
         return NULL;
     }
     ctx->sys = sys;
@@ -171,13 +170,16 @@ gal_blink_ctx_t *gal_blink_create(
 void gal_blink_destroy(gal_blink_ctx_t *ctx) {
     if (!ctx) return;
     if (ctx->m) {
+        if (g_machine == ctx->m) {
+            g_machine = NULL;
+        }
         if (IsMakingPath(ctx->m)) {
             AbandonPath(ctx->m);
         }
         FreeMachine(ctx->m);
         ctx->m = NULL;
-    }
-    if (ctx->sys) {
+        ctx->sys = NULL;
+    } else if (ctx->sys) {
         FreeSystem(ctx->sys);
         ctx->sys = NULL;
     }
