@@ -21,7 +21,7 @@
 | --- | --- | --- | --- | --- | --- |
 | **NScripter / ONScripter 全家族** (EN / RU / Jh / Yuri / Ponscripter) | `YuriSizuku/OnscripterYuri` (`c8d053c`) | `GPL-2.0-only` | ✅ Phase 2 已集成 (`GalCoreONS.xcframework`) | NSLua 集成 LuaJIT：无 JIT 自动切换 `LUAJIT_MODE_OFF` 高速 ASM 解释器，有 JIT 动态开 `LUAJIT_MODE_ON` | 基于 GalNexus 虚拟 SDL2 帧缓冲与 `AVAudioEngine` 拉取驱动，支持 Shift-JIS/GBK/UTF-8 自动探测及 FFmpeg `mpegplay/avi` 内嵌视频播放 |
 | **VNDS** | `chaoskagami/vndc` (`5684d3f`) | `MIT` | ✅ Phase 2 已集成 (`GalCoreVNDS.xcframework`) | 不需要 JIT | 已适配无桌面 OpenGL 的纯软件帧缓冲与自定义 CJK 回退字体路径，退出零泄漏 |
-| **KiriKiri2 / KiriKiriZ** | `krkrsdl2/krkrsdl2` (`16a55558a7ef`) + `FAudio` | `MIT` | ✅ Phase 3 已集成 (`GalCoreKiriKiri.xcframework`) | WAMR 可选 Fast-JIT / 解释器切换，外加 `xp3filter.wasm` 与密钥配置 | 支持 XP3 封包插件化解密、FFmpeg 音视频与 Alpha 透明视频（`vomLayer` / `AlphaMovie`）、Ogg Vorbis / MS-ADPCM / WMA 原生解码、内置 `extrans` 转场/`fstat`/`LayerEx`/`JSON`/`addFont` 替换，未实现闭源 `.dll` 优雅降级防闪退 |
+| **KiriKiri2 / KiriKiriZ** | `krkrsdl2/krkrsdl2` (`16a55558a7ef`) + `FAudio` | `MIT` | ✅ Phase 3 已集成 (`GalCoreKiriKiri.xcframework`)；Phase 7B 已打通 `.dll` 执行桥 | WAMR 可选 Fast-JIT / 解释器切换，外加 `xp3filter.wasm` 与密钥配置 | 支持 XP3 封包插件化解密、FFmpeg 音视频与 Alpha 透明视频（`vomLayer` / `AlphaMovie`）、Ogg Vorbis / MS-ADPCM / WMA 原生解码、内置 `extrans` 转场/`fstat`/`LayerEx`/`JSON`/`addFont` 替换；未知游戏目录 `.dll` 通过 `CoreABI` 路由至 `GalCoreWin32` 执行 `DllMain`/`V2Link`/`iTVPFunctionExporter`，无法解析时优雅降级防闪退 |
 | **Ren'Py 8 (+ 6/7 兼容)** | `renpy/renpy` (`788ac9dd`) + `pygame_sdl2` + `cpython` (`3.12.8`) | `MIT` / `PSF-2.0` | ✅ Phase 4 已集成 (`GalCoreRenPy.xcframework`) | 默认 CPython 3.12 解释器；预留 CPython 3.13+ JIT 开关 | 支持单壳动态加载外部 `game/` 目录与 `renpy_runtime.zip`，内置 Ren'Py 6/7 `python:`/`$` 自动 Py2→3 零拷贝覆写转译及 4GB 防 Jetsam CG 缓存限制 |
 
 > **Phase 2 新增公共底座实测状态：** SDL2 `2.32.10` + `SDL2_image` `2.8.12` + `SDL2_ttf` `2.24.0` + `SDL2_mixer` `2.8.2` + 裁剪 LGPL FFmpeg `7.1.6` + WAMR `2.4.6` + LuaJIT `v2.1` + Metal/ASTC/Alpha-Video 渲染器 + `AVAudioEngine` 拉取音频主机 + Tyranor 级 NW.js `fs`/`path` 沙盒垫片均已集成，并在 ACG 新 UI（全界面 >= 14pt 大字 + SFW 二次元 API 壁纸与 iOS 27.3 兼容适配）下完成自动化单测。
@@ -89,12 +89,24 @@
 
 ---
 
-## Tier 2：Phase 7 — 无系统 Windows 兼容层 `GalWin32Core`（规划中，严格延后至 Phase 1–6 全绿后启动）
-- **定位：** 闭源 2D / 轻 3D PC 独占视觉小说（`.exe` PE）与 KiriKiri 闭源 `.dll` 插件执行器（严禁内置完整 Windows 镜像）。
-- **架构：** Box86 / Box64 / Blink (`MIT`/`ISC`) 用户态 x86/x86_64 → ARM64 JIT（无 JIT 回退解释器）+ 精简 Win32 HLE（`kernel32`/`user32`/`gdi32`/`ddraw`/`d3d8/9→ANGLE`/`dsound/winmm` + Shift-JIS/GBK 转区）。
+## Tier 2：Phase 7 — 无系统 Windows 兼容层 `GalWin32Core`（Phase 7A + 7B 已完成）
+
+> 详见前置基座与协议审计报告：[`docs/RFC-Phase7-Win32Core.md`](./docs/RFC-Phase7-Win32Core.md)。
+
+| 组件 / 兼容层 | 上游核心与版本 | 协议 | 当前状态 | 可选 JIT 策略 | 能力覆盖与红线落实 |
+| --- | --- | --- | --- | --- | --- |
+| **GalWin32Core** | `evmar/retrowin32` + `jart/blink` (`GalCoreWin32.xcframework`) | `Apache-2.0` + `ISC` | ✅ Phase 7A + 7B 已集成 | JIT-First：`jart/blink` ARM64 动态重编译（`32–48MB` `MAP_JIT` 环形缓冲上限）；无 JIT 静默回退 `JitlessDispatch` / `retrowin32` 解释器，零崩溃不弹窗 | 精简 Win32 HLE（`kernel32`/`user32`/`gdi32`/`advapi32` 单游戏隔离虚拟注册表与 INI/`ddraw`/`d3d8`·`d3d9`→ANGLE Metal GLES2 Pbuffer + 软件光栅兜底/`dsound`/`winmm`/`xaudio2_6~9`/`quartz`/`shell32`）、内置 Locale Emulator 转区（`Shift-JIS CP932` / `GBK CP936` / `Big5 CP950`）、大封包与只读段 Clean `mmap`、Tier 1/2/3 互斥 Arena 与对白文本 Hook；同步承担 KiriKiri 冷门闭源 `.dll` 执行桥（`DllMain` + `__stdcall V2Link` + `__cdecl iTVPFunctionExporter`） |
+
+> **Phase 7A CI 实测与产物验证记录（commit `429657d`）：**
+> - `Build Precompiled Deps`（Run [`50222945305`](https://github.com/guozichaolh/GalNexus/actions/runs/50222945305)，`macos-15`，`DEPS_HASH=6a2d079ec164107d`）：完成 `evmar/retrowin32` HLE 底座与 `GalCoreWin32.xcframework` 双切片构建及符号局部化审计。
+> - `Build Unsigned IPA`（Run [`50229226282`](https://github.com/guozichaolh/GalNexus/actions/runs/50229226282)，`macos-26`）：`GalNexusUnitTests` **34/34 全部通过**（含真实 Shift-JIS Win32 PE32 视觉小说 Demo `testPhase7ARealShiftJISWin32VisualNovelPE32Demo`）；Release `iphoneos arm64` `.ipa` 大小 `71M`，SHA256 `4236270b1bd6eabaceb198cdd2868778f48bc06dcc5bdb0313f86b1d6004fbd2`。
+>
+> **Phase 7B CI 实测与产物验证记录（commit `3492bd5`）：**
+> - `Build Precompiled Deps`（Run [`50275890489`](https://github.com/guozichaolh/GalNexus/actions/runs/50275890489)，`macos-15`，总耗时 `47m1s`，`DEPS_HASH=dc76df43897c1c2e`）：完成 `jart/blink` ARM64 JIT 与 ANGLE Metal D3D8/9 后端双切片交叉编译；`ios-arm64` 与 `ios-arm64-simulator` 双切片通过全量符号审计（`libGalCoreABI.a` `strong_exported=47, weak_runtime=0`；全量 16 个原生/兼容层核心含 `GalCoreWin32` 均为 `strong_exported=1, weak_runtime=0`，共 20 个 `.xcframework`），打包 `GalNexus-Deps-ios-arm64.tar.gz`（`237M`）并发布至 `deps-prebuilt-v1`。
+> - `Build Unsigned IPA`（Run [`50283447471`](https://github.com/guozichaolh/GalNexus/actions/runs/50283447471)，`macos-26` / iOS `26.5` Simulator，Job 耗时 `8m50s`）：XcodeGen（版本 `0.7.5`）生成成功；`GalNexusUnitTests` **37/37 全部通过（0 failures，耗时 `22.020 (22.649)` 秒）**，完整覆盖 `CoreABITests` 32/32（含 `testPhase7ARealShiftJISWin32VisualNovelPE32Demo` `0.103s`、`testPhase7AWin32CoreRegistered` `0.002s`、`testPhase7BBlinkJITAndNonJITFallbackConsistency` `0.028s`、`testPhase7BKiriKiriColdDLLPluginBridge` `0.019s`、`testPhase7BWin32D3D9AngleMetalRendering` `0.578s`）、`EngineDetectorTests` 3/3、`LocalGameHTTPServerTests` 1/1 及 `WebSavePersistenceTests` 1/1；Release `iphoneos arm64` 打包产物（workflow 当前文件名 `GalNexus-Phase5-unsigned.ipa`）大小 `71M`，SHA256 `46437511a674164860c778700d3f2153ee137086b17ddc5816fa3eb690ebc3a4`（ZIP Artifact SHA256 `e1a77353b9976b7dab54ff92064c6746681db005394bd46d286161f16b2c110c`）。
 
 ---
 
-## Tier 3：Phase 8 — 轻量化用户态 Android 兼容层 `GalDroidCore`（规划中，严格延后至 Phase 1–6 全绿后启动）
+## Tier 3：Phase 8 — 轻量化用户态 Android 兼容层 `GalDroidCore`（Phase 1–7 全绿，即将启动专项 RFC 与 8a/8b 实施）
 - **定位：** Unity / Godot / 原生 Java 等真·安卓独占 APK（严禁内置完整 Android/LineageOS 镜像，无内核、无桌面、无 GMS）。
 - **架构：** Twoyi AOT 底座 + JIT-First ART/DEX 运行时 JIT + Husk `arm64-v8a` XNU syscall 直通 + ANGLE / MoltenVK (`Apache-2.0`) + `dynarmic` (`0BSD`) ARM32 → ARM64 JIT（兼容 `armeabi-v7a`）。
