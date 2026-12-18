@@ -5,10 +5,12 @@ rendering and RGBA8888 frame readback under GalCoreABI on iOS / iOS Simulator.
 """
 
 from pathlib import Path
+import subprocess
 import sys
 
 
-MARKER = "GALNEXUS_HEADLESS_WGPU_PATCHED"
+MARKER = "GALNEXUS_HEADLESS_WGPU_PATCHED_V2"
+LEGACY_MARKER = "GALNEXUS_HEADLESS_WGPU_PATCHED"
 
 
 def replace_once(src: str, target: str, replacement: str, label: str) -> str:
@@ -33,6 +35,12 @@ def main() -> int:
     if MARKER in src:
         print(f"siglus_scene_vm already patched ({MARKER}): {render_mod}")
         return 0
+    if LEGACY_MARKER in src:
+        subprocess.run(
+            ["git", "-C", str(root), "checkout", "--", "crates/siglus_scene_vm/src/render/mod.rs"],
+            check=True,
+        )
+        src = render_mod.read_text(encoding="utf-8")
 
     src = replace_once(
         src,
@@ -190,7 +198,9 @@ def main() -> int:
                 required_features: wgpu::Features::empty(),
                 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                 required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                #[cfg(target_os = "ios")]
+                required_limits: adapter.limits(),
+                #[cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "ios")))]
                 required_limits: wgpu::Limits::default(),
                 ..Default::default()
             })
