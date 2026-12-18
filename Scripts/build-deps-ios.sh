@@ -45,6 +45,15 @@ clone_dep() {
   fi
   echo "==> Fetching ${name} (${url} @ ${ref})"
   rm -rf "${dest}"
+  if [[ "${name}" == "husk" ]]; then
+    if git -c http.version=HTTP/1.1 clone --filter=blob:none --no-checkout --depth 1 "${url}" "${dest}" 2>/dev/null \
+       && retry_cmd git -C "${dest}" fetch --filter=blob:none --depth 1 origin "${ref}" 2>/dev/null; then
+      git -C "${dest}" sparse-checkout set src/translation-layer src/translation-layer-next
+      git -C "${dest}" checkout -q FETCH_HEAD
+      return
+    fi
+    rm -rf "${dest}"
+  fi
   git init -q "${dest}"
   git -C "${dest}" remote add origin "${url}"
   if ! retry_cmd git -C "${dest}" fetch --depth 1 origin "${ref}" 2>/dev/null; then
@@ -135,6 +144,10 @@ for eng in data["engines"]:
                 print("blink")
                 print(comp["repo"])
                 print(comp["ref"])
+    elif eid == "gal_droid_core" and eng.get("batch") in ("8A", "8B"):
+        print("husk")
+        print(eng.get("repo") or eng["upstream_reference"])
+        print(eng["ref"])
 PY
 }
 
@@ -218,6 +231,110 @@ PY
   test -d "${angle_root}/libEGL.xcframework"
   test -d "${angle_root}/libGLESv2.xcframework"
   test -f "${angle_root}/include/EGL/eglext_angle.h"
+}
+
+fetch_moltenvk_ios() {
+  local mvk_root="${WORK_DIR}/src/moltenvk-ios"
+  if [[ -f "${mvk_root}/MoltenVK.xcframework/Info.plist" && -f "${mvk_root}/include/vulkan/vulkan.h" ]]; then
+    echo "==> Using existing MoltenVK iOS prebuilt frameworks"
+    return
+  fi
+  local info
+  info="$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in data["shared_dependencies"]:
+    if item["name"] == "MoltenVK":
+        print(item["repo"])
+        print(item["sha256"])
+        sys.exit(0)
+raise SystemExit("MoltenVK entry missing from manifest")
+PY
+)"
+  local url expected_sha
+  url="$(echo "${info}" | sed -n '1p')"
+  expected_sha="$(echo "${info}" | sed -n '2p')"
+  local tmp_tar="${WORK_DIR}/MoltenVK-all.tar"
+  if [[ -f "${tmp_tar}" ]] && [[ "$(shasum -a 256 "${tmp_tar}" | awk '{print $1}')" == "${expected_sha}" ]]; then
+    echo "==> Using verified cached MoltenVK tarball (${tmp_tar})"
+  else
+    echo "==> Fetching MoltenVK v1.4.2 binaries (${url})"
+    retry_cmd curl -fsSL -L -C - "${url}" -o "${tmp_tar}"
+  fi
+  local actual_sha
+  actual_sha="$(shasum -a 256 "${tmp_tar}" | awk '{print $1}')"
+  if [[ "${actual_sha}" != "${expected_sha}" ]]; then
+    echo "ERROR: MoltenVK SHA256 mismatch (expected ${expected_sha}, got ${actual_sha})" >&2
+    rm -f "${tmp_tar}"
+    exit 1
+  fi
+  local stage_mvk="${WORK_DIR}/moltenvk-extract"
+  rm -rf "${stage_mvk}" "${mvk_root}"
+  mkdir -p "${stage_mvk}" "${mvk_root}/include"
+  local mvk_paths
+  mvk_paths="$(tar -tf "${tmp_tar}" | python3 -c '
+import sys
+xcf = inc = None
+for raw in sys.stdin:
+    p = raw.rstrip("\r\n")
+    if p.endswith("dynamic/MoltenVK.xcframework/Info.plist") and not xcf:
+        xcf = p[:-len("/Info.plist")]
+    if p.endswith("include/vulkan/vulkan.h") and not inc:
+        inc = p[:-len("/vulkan/vulkan.h")]
+if not xcf or not inc:
+    raise SystemExit("Could not locate dynamic/MoltenVK.xcframework or include/vulkan/vulkan.h in MoltenVK-all.tar")
+print(xcf)
+print(inc)
+')"
+  local tar_xcf tar_inc
+  tar_xcf="$(echo "${mvk_paths}" | sed -n '1p')"
+  tar_inc="$(echo "${mvk_paths}" | sed -n '2p')"
+  tar -xf "${tmp_tar}" -C "${stage_mvk}" "${tar_xcf}" "${tar_inc}"
+  rm -f "${tmp_tar}"
+
+  local orig_xcf="${stage_mvk}/${tar_xcf}"
+  local orig_inc="${stage_mvk}/${tar_inc}"
+  local ios_fw=""
+  local sim_fw=""
+  for cand in "${orig_xcf}"/ios-arm64/MoltenVK.framework "${orig_xcf}"/ios-arm64_*/MoltenVK.framework; do
+    if [[ -d "${cand}" ]]; then
+      ios_fw="${cand}"
+      break
+    fi
+  done
+  for cand in "${orig_xcf}"/ios-*simulator*/MoltenVK.framework; do
+    if [[ -d "${cand}" ]]; then
+      sim_fw="${cand}"
+      break
+    fi
+  done
+  if [[ -z "${ios_fw}" || -z "${sim_fw}" ]]; then
+    echo "ERROR: MoltenVK.xcframework missing required iOS device/simulator slices" >&2
+    exit 1
+  fi
+
+  local slim_stage="${WORK_DIR}/moltenvk-slim"
+  rm -rf "${slim_stage}"
+  mkdir -p "${slim_stage}/ios" "${slim_stage}/sim"
+  cp -R "${ios_fw}" "${slim_stage}/ios/MoltenVK.framework"
+  cp -R "${sim_fw}" "${slim_stage}/sim/MoltenVK.framework"
+  if lipo "${slim_stage}/sim/MoltenVK.framework/MoltenVK" -verify_arch x86_64 2>/dev/null; then
+    lipo "${slim_stage}/sim/MoltenVK.framework/MoltenVK" -thin arm64 -output "${slim_stage}/sim/MoltenVK.framework/MoltenVK.arm64"
+    mv "${slim_stage}/sim/MoltenVK.framework/MoltenVK.arm64" "${slim_stage}/sim/MoltenVK.framework/MoltenVK"
+  fi
+  xcodebuild -create-xcframework \
+    -framework "${slim_stage}/ios/MoltenVK.framework" \
+    -framework "${slim_stage}/sim/MoltenVK.framework" \
+    -output "${mvk_root}/MoltenVK.xcframework"
+
+  for subinc in vulkan vk_video MoltenVK; do
+    if [[ -d "${orig_inc}/${subinc}" ]]; then
+      cp -R "${orig_inc}/${subinc}" "${mvk_root}/include/"
+    fi
+  done
+  rm -rf "${stage_mvk}" "${slim_stage}"
+  test -f "${mvk_root}/MoltenVK.xcframework/Info.plist"
+  test -f "${mvk_root}/include/vulkan/vulkan.h"
 }
 
 fetch_icu_data_zip() {
@@ -324,6 +441,7 @@ init_krkr_submodules
 init_easyrpg_submodules
 init_yuris_submodules
 fetch_angle_ios
+fetch_moltenvk_ios
 fetch_tarball_dep "fribidi" "configure"
 fetch_tarball_dep "pixman" "meson.options"
 fetch_tarball_dep "libffi" "configure"
@@ -348,6 +466,7 @@ python3 "${ROOT_DIR}/Scripts/patch-artemis-ios.py" "${WORK_DIR}/src/artemis_comp
 python3 "${ROOT_DIR}/Scripts/patch-siglus-ios.py" "${WORK_DIR}/src/siglus_rs"
 python3 "${ROOT_DIR}/Scripts/patch-retrowin32-ios.py" "${WORK_DIR}/src/retrowin32"
 python3 "${ROOT_DIR}/Scripts/patch-blink-ios.py" "${WORK_DIR}/src/blink"
+python3 "${ROOT_DIR}/Scripts/patch-husk-ios.py" "${WORK_DIR}/src/husk"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2575,6 +2694,56 @@ build_slice() {
     "${bdir}/win32_c/libgal_win32_c.a" \
     "${rust_target_dir_win32}/${rust_target}/release/libgal_core_win32.a"
 
+  # Phase 8A build rev: 1
+  # 8A: GalCoreDroid (Leviidev/Husk standalone translation-layer + MoltenVK v1.4.2 + ANGLE Metal)
+  mkdir -p "${bdir}/droid_objs"
+  local husk_tl="${WORK_DIR}/src/husk/src/translation-layer"
+  local husk_tln="${WORK_DIR}/src/husk/src/translation-layer-next"
+  local mvk_inc="${WORK_DIR}/src/moltenvk-ios/include"
+  local droid_common=(
+    -arch arm64
+    -isysroot "${sdk_path}"
+    ${min_flag}
+    -O2
+    -DNDEBUG
+    -fvisibility=hidden
+    -fno-common
+    -Wno-deprecated-declarations
+    -I"${ROOT_DIR}/CoreABI/include"
+    -I"${sysroot}/include"
+    -I"${husk_tl}"
+    -I"${husk_tln}"
+    -I"${angle_inc}"
+    -I"${mvk_inc}"
+  )
+  local droid_objs=()
+  local obj_idx=0
+  for dsrc in "${husk_tl}"/*.c "${husk_tln}"/*.c; do
+    local dbase
+    dbase="$(basename "${dsrc}")"
+    if [[ "${dbase}" == "husk-console-host.c" ]]; then
+      continue
+    fi
+    obj_idx=$((obj_idx + 1))
+    local dobj="${bdir}/droid_objs/${obj_idx}_${dbase%.c}.o"
+    "${cc_bin}" "${droid_common[@]}" -c "${dsrc}" -o "${dobj}"
+    droid_objs+=("${dobj}")
+  done
+  for msrc in "${husk_tln}"/*.m; do
+    local mbase
+    mbase="$(basename "${msrc}")"
+    obj_idx=$((obj_idx + 1))
+    local mobj="${bdir}/droid_objs/${obj_idx}_${mbase%.m}.o"
+    "${cc_bin}" "${droid_common[@]}" -fobjc-arc -c "${msrc}" -o "${mobj}"
+    droid_objs+=("${mobj}")
+  done
+  local gal_droid_o="${bdir}/droid_objs/gal_core_droid.o"
+  "${cc_bin}" "${droid_common[@]}" -std=c99 -c "${ROOT_DIR}/Cores/GalCoreDroid/gal_core_droid.c" -o "${gal_droid_o}"
+  droid_objs+=("${gal_droid_o}")
+
+  "${ar_bin}" rcs "${sysroot}/lib/libGalCoreDroid.a" "${droid_objs[@]}"
+  "${ranlib_bin}" "${sysroot}/lib/libGalCoreDroid.a"
+
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
@@ -2592,6 +2761,7 @@ build_slice() {
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/loc_siglus" "_gal_core_siglus_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/loc_yuris" "_gal_core_yuris_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/loc_win32" "_gal_core_win32_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreDroid.a" "${bdir}/loc_droid" "_gal_core_droid_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -2611,6 +2781,7 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/nm_siglus.txt" "require_any" "_gal_core_siglus_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/nm_yuris.txt" "require_any" "_gal_core_yuris_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/nm_win32.txt" "require_any" "_gal_core_win32_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreDroid.a" "${bdir}/nm_droid.txt" "require_any" "_gal_core_droid_register"
 }
 
 build_host_icu_once
@@ -2721,9 +2892,15 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreWin32.a" \
   -output "${XCF_DIR}/GalCoreWin32.xcframework"
 
-echo "==> Copying ANGLE Metal XCFrameworks (libEGL.xcframework & libGLESv2.xcframework)"
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreDroid.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreDroid.a" \
+  -output "${XCF_DIR}/GalCoreDroid.xcframework"
+
+echo "==> Copying ANGLE Metal & MoltenVK XCFrameworks"
 cp -R "${WORK_DIR}/src/angle-ios/libEGL.xcframework" "${XCF_DIR}/libEGL.xcframework"
 cp -R "${WORK_DIR}/src/angle-ios/libGLESv2.xcframework" "${XCF_DIR}/libGLESv2.xcframework"
+cp -R "${WORK_DIR}/src/moltenvk-ios/MoltenVK.xcframework" "${XCF_DIR}/MoltenVK.xcframework"
 
 echo "==> Packaging renpy_runtime.zip (CPython 3.12 stdlib + pure-Python deps + pygame_sdl2 + Ren'Py 8 + bootstrap)"
 python3 - "${WORK_DIR}/src/cpython/Lib" \

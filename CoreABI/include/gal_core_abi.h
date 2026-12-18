@@ -93,7 +93,8 @@ typedef enum gal_jit_backend {
     GAL_JIT_BACKEND_RUBY_YJIT = 3,
     GAL_JIT_BACKEND_CPYTHON_JIT = 4,
     GAL_JIT_BACKEND_WAMR_FAST_JIT = 5,
-    GAL_JIT_BACKEND_EXPERIMENTAL_X86 = 6
+    GAL_JIT_BACKEND_EXPERIMENTAL_X86 = 6,
+    GAL_JIT_BACKEND_DROID_ARM_JIT = 7
 } gal_jit_backend_t;
 
 typedef enum gal_pixel_format {

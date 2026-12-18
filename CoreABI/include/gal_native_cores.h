@@ -23,6 +23,7 @@ GAL_API gal_result_t gal_core_artemis_register(void);
 GAL_API gal_result_t gal_core_siglus_register(void);
 GAL_API gal_result_t gal_core_yuris_register(void);
 GAL_API gal_result_t gal_core_win32_register(void);
+GAL_API gal_result_t gal_core_droid_register(void);
 
 #ifdef __cplusplus
 }

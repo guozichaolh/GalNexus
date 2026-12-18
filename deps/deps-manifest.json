@@ -107,6 +107,18 @@
       "role": "OpenGL ES 2.0/3.0 to Metal translation layer (libEGL + libGLESv2) for xsystem4, mkxp-z & KiriKiriZ"
     },
     {
+      "name": "MoltenVK",
+      "repo": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-all.tar",
+      "ref": "v1.4.2",
+      "commit": "5189f8de86ec365860f63bf1da736815cfaea5cd",
+      "sha256": "562a15a29bc358446a56a4091c5f7e08f604184187c1d34f712148b61ef17276",
+      "ref_type": "tarball",
+      "license": "Apache-2.0",
+      "phase": 8,
+      "build_system": "prebuilt_xcframework",
+      "role": "Vulkan 1.2/1.3 to Metal translation layer (MoltenVK.xcframework ios-arm64 + ios-arm64-simulator) for GalDroidCore"
+    },
+    {
       "name": "FFmpeg",
       "repo": "https://github.com/FFmpeg/FFmpeg.git",
       "ref": "n7.1.6",
@@ -756,34 +768,51 @@
       "id": "gal_droid_core",
       "camp": "Tier3-Android",
       "phase": 8,
-      "status": "planned_not_fetched_until_phase_1_to_6_green",
-      "integration": "systemless_userspace_android_aot_jit_xcframework",
-      "upstream_reference": "https://github.com/twoyi/twoyi.git",
-      "ref": "0.5.4",
-      "commit": "dd052a07a812",
-      "license": "MPL-2.0",
+      "batch": "8A",
+      "status": "approved_8a",
+      "audit_status": "approved_8a",
+      "integration": "galcoreabi_xcframework",
+      "core_name": "GalCoreDroid",
+      "register_symbol": "gal_core_droid_register",
+      "repo": "https://github.com/Leviidev/Husk.git",
+      "upstream_reference": "https://github.com/Leviidev/Husk.git",
+      "ref": "a1c8039673101202e96566110d407ff9408cd3a1",
+      "commit": "a1c8039673101202e96566110d407ff9408cd3a1",
+      "license": "GPL-2.0-or-later",
       "companion_repos": [
         {
           "name": "MoltenVK",
           "repo": "https://github.com/KhronosGroup/MoltenVK.git",
           "ref": "v1.4.2",
-          "commit": "5189f8de86ec",
-          "license": "Apache-2.0"
+          "commit": "5189f8de86ec365860f63bf1da736815cfaea5cd",
+          "license": "Apache-2.0",
+          "role": "phase8a_vulkan_metal_active"
         },
         {
           "name": "dynarmic-arm32",
           "repo": "https://github.com/azahar-emu/dynarmic.git",
-          "ref": "a46601580d55",
-          "license": "0BSD"
+          "ref": "a46601580d5512d324104f985b5f0209dc980ddc",
+          "commit": "a46601580d5512d324104f985b5f0209dc980ddc",
+          "license": "0BSD",
+          "role": "phase8b_arm32_jit_planned"
+        },
+        {
+          "name": "twoyi",
+          "repo": "https://github.com/twoyi/twoyi.git",
+          "ref": "0.5.4",
+          "commit": "dd052a07a812",
+          "license": "MPL-2.0",
+          "audit_status": "architectural_reference_only"
         },
         {
           "name": "android_translation_layer-ref",
           "repo": "https://github.com/killerdevildog/android_translation_layer.git",
           "ref": "main",
-          "license": "GPL-3.0-or-later"
+          "license": "GPL-3.0-or-later",
+          "audit_status": "rejected_in_rfc"
         }
       ],
-      "notes": "ECR-01 Tier 3 systemless user-space Android runtime (Twoyi AOT + ART/DEX JIT + Husk arm64-v8a XNU syscall pass-through + dynarmic ARM32 JIT); strictly deferred until Phases 1-6 are green"
+      "notes": "Phase 8A Tier 3 systemless user-space Android runtime (Husk standalone translation-layer arm64-v8a XNU pass-through + AOT dylib + zero-JIT Dalvik DEX + Bionic/NDK + ANGLE Metal + MoltenVK Metal; 8B adds dynarmic ARM32->ARM64 JIT)."
     }
   ]
 }
