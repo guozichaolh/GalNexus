@@ -86,6 +86,7 @@ flowchart TB
   3. 完善 `ArchiveImportService` / `NativeCoreSessionCoordinator` / `EngineDetector` / `EngineType` / `GalCoreBridge` / `project.yml`。
   4. `GalNexusUnitTests` 扩展至 **41 项**（含 `testPhase8ATier1APKHijackNeverLaunchesDroidCore`、`testPhase8AReal64BitAndroidNDKAPKRenderTouchAudioAndMemory` 真实 AArch64 ELF64 APK 渲染+触控变色+OpenSL 音频+`<1.3GB` 内存回收、以及 `testPhase8AMoltenVKVulkanAvailabilityAndDEXNonJITFallback`）。
 - **Phase 8b（8a CI 全绿后独立推进）：**
-  1. 交叉编译并集成 `azahar-emu/dynarmic`（`v6.7.0` / `a46601580d55`，`0BSD`，`DYNARMIC_FRONTENDS=A32`、`DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT=ON`）至 `GalCoreDroid.xcframework`。
-  2. 对接 `husk-tl-arm32.c`（JIT-First 走 `dynarmic` A32→ARM64，无 JIT 自动回退 Husk 内置 ARM32/Thumb 解释器），覆盖仅含 `armeabi-v7a` 的古董独占 APK。
-  3. 新增 `testPhase8BArm32V7aDynarmicJITAndNonJITFallback` 验收用例，全量 CI 跑绿后完成全项目收官。
+  1. **Phase 8b 已实现落地：** 交叉编译并集成 `azahar-emu/dynarmic`（`a46601580d5512d324104f985b5f0209dc980ddc`，`0BSD`，`DYNARMIC_FRONTENDS=A32`，搭配 pinned submodules `mcl` `5fc4beaf3310` / `oaknut` `94c726ce0338` / `robin-map` `054ec5ad6744` / `fmt` `7b273fbb541c` 与 `Boost 1.87.0` `BSL-1.0` 头文件）至 `GalCoreDroid.xcframework`（通过 `ld -r` 符号局部化保持单一导出符号 `_gal_core_droid_register`）。
+  2. 通过 `patch-dynarmic-ios.py` (`oaknut::CodeBlock` 3 模 Apple `MapJIT`/`DualView`/`Mprotect` 动态切换 + `dlsym` 解析 `pthread_jit_write_protect_np` + `CodeGenerator(wptr, ptr)` 双映射修复 + iOS 通用异常后端）与 `gal_dynarmic_bridge.cpp`（32–48MB JIT 缓存上限、`ExclusiveMonitor(1)`、重入安全回退）对接 `husk-tl-arm32.c`。
+  3. 对仅含 `armeabi-v7a` 的 32 位独占 APK，JIT-First 主路径启用 `dynarmic` ARM32/Thumb-2/VFP → ARM64 动态重编译（含 `[SVC #0x800000+idx; BX LR]` 导入桩、`[SVC #0x8FFFFF; BX LR]` sentinel 返回、`SVC #0` Linux ARM32 EABI sysno 转发、`ANativeActivity32` 生命周期、`ANativeWindow`/`AInputQueue`/`AAudio` 32 位 NDK 垫片）；无 JIT 或禁用 JIT 时自动跳过 `MAP_JIT` 分配并零崩溃切换 Husk 内置纯 C ARM32/Thumb 解释器兜底，同时在退出时通过 `gal_dynarmic_release()` + `tl_a32_release_memory()` 完整回收 256MB 客户空间与 JIT 代码缓存。
+  4. 新增 Phase 8b 验收测试 `testPhase8BDynarmicSelftestAnd4GBCodeCacheCap`、`testPhase8B32BitAPKDetectionAndTier1HijackPriority`、`testPhase8BDynarmicJITAndNonJITFallbackConsistency`（共 **44** 项单测）。

@@ -3730,4 +3730,683 @@ final class CoreABITests: XCTestCase {
         setLE32(0x08, adler)
         return body
     }
+
+    // MARK: - Phase 8b: GalDroidCore ARM32->ARM64 Dynarmic JIT + Husk Pure-C Fallback
+
+    func testPhase8BDynarmicSelftestAnd4GBCodeCacheCap() throws {
+        XCTAssertEqual(gal_core_droid_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let tmpRoot = fm.temporaryDirectory.appendingPathComponent("GalDroid8BSelf-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = tmpRoot.appendingPathComponent("save", isDirectory: true)
+        let cacheDir = tmpRoot.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpRoot) }
+
+        // 1. JIT active with 48MB cap: Dynarmic self-test runs real A32 code + SVC #0 + BX LR
+        let jitBox = DroidCaptureBox()
+        var (rcOn, handleOn) = Self.initDroidCore(box: jitBox, saveDir: saveDir, cacheDir: cacheDir, jit: true, limitMB: 48)
+        XCTAssertEqual(rcOn, GAL_OK)
+        XCTAssertNotNil(handleOn)
+
+        let selfRCOn = "__selftest__".withCString { rootC in
+            "utf-8".withCString { encC in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = rootC
+                launch.entry_file_path = rootC
+                launch.encoding_override = encC
+                launch.viewport_width = 640
+                launch.viewport_height = 480
+                launch.viewport_scale = 1.0
+                return gal_core_load_game(handleOn, &launch)
+            }
+        }
+        XCTAssertEqual(selfRCOn, GAL_OK, "Dynarmic JIT selftest failed: logs=\(jitBox.logMessages)")
+        let onLogs = jitBox.logMessages.joined(separator: "\n")
+        XCTAssertTrue(onLogs.contains("GalDroidCore selftest:"), "Missing selftest summary: \(onLogs)")
+        XCTAssertTrue(onLogs.contains("MoltenVK=ready"), "Expected MoltenVK=ready: \(onLogs)")
+        XCTAssertTrue(onLogs.contains("Dynarmic=JIT(48MB)"), "Expected Dynarmic=JIT(48MB): \(onLogs)")
+        XCTAssertTrue(onLogs.contains("JIT=on (48MB)"), "Expected JIT=on (48MB): \(onLogs)")
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handleOn, &surf), GAL_OK)
+        XCTAssertEqual(surf.backend, GAL_SURFACE_BACKEND_SOFTWARE_BUFFER)
+        XCTAssertNotNil(surf.pixel_buffer)
+        gal_core_teardown(&handleOn)
+        XCTAssertNil(handleOn)
+
+        // 2. JIT disabled with 32MB cap: skips MAP_JIT and reports pure-C fallback readiness
+        let nonJitBox = DroidCaptureBox()
+        var (rcOff, handleOff) = Self.initDroidCore(box: nonJitBox, saveDir: saveDir, cacheDir: cacheDir, jit: false, limitMB: 32)
+        XCTAssertEqual(rcOff, GAL_OK)
+        XCTAssertNotNil(handleOff)
+
+        let selfRCOff = "__selftest__".withCString { rootC in
+            "utf-8".withCString { encC in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = rootC
+                launch.entry_file_path = rootC
+                launch.encoding_override = encC
+                launch.viewport_width = 320
+                launch.viewport_height = 240
+                launch.viewport_scale = 1.0
+                return gal_core_load_game(handleOff, &launch)
+            }
+        }
+        XCTAssertEqual(selfRCOff, GAL_OK, "Dynarmic non-JIT fallback selftest failed: logs=\(nonJitBox.logMessages)")
+        let offLogs = nonJitBox.logMessages.joined(separator: "\n")
+        XCTAssertTrue(offLogs.contains("Dynarmic=off(Pure-C A32 fallback cap=32MB)"), "Expected Pure-C A32 fallback status: \(offLogs)")
+        XCTAssertTrue(offLogs.contains("JIT=off (32MB)"), "Expected JIT=off (32MB): \(offLogs)")
+        gal_core_teardown(&handleOff)
+        XCTAssertNil(handleOff)
+    }
+
+    func testPhase8B32BitAPKDetectionAndTier1HijackPriority() throws {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory.appendingPathComponent("GalDroid8BHijack-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpDir) }
+
+        let xp3Magic = Data([0x58, 0x50, 0x33, 0x0D, 0x0A, 0x20, 0x0A, 0x1A, 0x8B, 0x67, 0x01, 0x00])
+        let dummyELF32 = Data([0x7F, 0x45, 0x4C, 0x46, 1, 1, 1, 0])
+        let dummyManifest = Data("<manifest package=\"io.galnexus.arm32\"/>".utf8)
+
+        // Pure 32-bit armeabi-v7a APKs route to GalDroidCore (Tier 3)
+        let tier3Specs: [(String, [(String, Data)], EngineType)] = [
+            ("arm32_ndk.apk", [("AndroidManifest.xml", dummyManifest), ("lib/armeabi-v7a/libgal32demo.so", dummyELF32)], .androidNativeAPK),
+            ("arm32_unity.apk", [("AndroidManifest.xml", dummyManifest), ("lib/armeabi-v7a/libunity.so", dummyELF32)], .androidUnity),
+            ("arm32_godot.apk", [("AndroidManifest.xml", dummyManifest), ("lib/armeabi-v7a/libgodot_android.so", dummyELF32)], .androidGodot)
+        ]
+        for (name, entries, expectedEngine) in tier3Specs {
+            let url = tmpDir.appendingPathComponent(name)
+            try Self.buildStoredZIP(entries: entries).write(to: url)
+            let det = EngineDetector.detect(at: url)
+            XCTAssertEqual(det.engine, expectedEngine, "Expected \(name) -> \(expectedEngine), got \(det.engine)")
+            XCTAssertFalse(det.isAPKHijack)
+            XCTAssertEqual(det.engine.defaultCoreID, "galnexus.droid")
+            XCTAssertEqual(det.engine.camp, .tier3Android)
+        }
+
+        // 32-bit APK bundling Tier 1 engine resources STILL gets hijacked to Tier 1 native core
+        let hijackSpecs: [(String, [(String, Data)], EngineType)] = [
+            ("arm32_krkr.apk", [("AndroidManifest.xml", dummyManifest), ("lib/armeabi-v7a/libmain.so", dummyELF32), ("assets/startup.tjs", Data("// krkr".utf8)), ("assets/data.xp3", xp3Magic)], .kirikiri2),
+            ("arm32_ons.apk", [("AndroidManifest.xml", dummyManifest), ("lib/armeabi-v7a/libSDL2.so", dummyELF32), ("assets/nscript.dat", Data(repeating: 0x20, count: 64))], .onscripter)
+        ]
+        for (name, entries, expectedEngine) in hijackSpecs {
+            let url = tmpDir.appendingPathComponent(name)
+            try Self.buildStoredZIP(entries: entries).write(to: url)
+            let det = EngineDetector.detect(at: url)
+            XCTAssertEqual(det.engine, expectedEngine, "Expected \(name) Tier 1 hijack -> \(expectedEngine), got \(det.engine)")
+            XCTAssertTrue(det.isAPKHijack)
+            XCTAssertNotEqual(det.engine.defaultCoreID, "galnexus.droid")
+        }
+    }
+
+    func testPhase8BDynarmicJITAndNonJITFallbackConsistency() throws {
+        XCTAssertEqual(gal_core_droid_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let tmpRoot = fm.temporaryDirectory.appendingPathComponent("GalDroid8BNDK32-\(UUID().uuidString)", isDirectory: true)
+        let gameDir = tmpRoot.appendingPathComponent("game", isDirectory: true)
+        let saveDir = tmpRoot.appendingPathComponent("save", isDirectory: true)
+        let cacheDir = tmpRoot.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: gameDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpRoot) }
+
+        let apkURL = gameDir.appendingPathComponent("arm32_demo.apk")
+        let elf32SO = Self.buildAndroidNDKDemoELF32()
+        let apkData = Self.buildStoredZIP(entries: [
+            ("AndroidManifest.xml", Data("<manifest package=\"io.galnexus.ndk32demo\"/>".utf8)),
+            ("lib/armeabi-v7a/libgal32demo.so", elf32SO)
+        ])
+        try apkData.write(to: apkURL)
+
+        let det = EngineDetector.detect(at: apkURL)
+        XCTAssertEqual(det.engine, .androidNativeAPK)
+        XCTAssertFalse(det.isAPKHijack)
+        XCTAssertEqual(det.engine.defaultCoreID, "galnexus.droid")
+
+        for useJIT in [true, false] {
+            let box = DroidCaptureBox()
+            var (createRC, handle) = Self.initDroidCore(
+                box: box,
+                saveDir: saveDir,
+                cacheDir: cacheDir,
+                jit: useJIT,
+                limitMB: useJIT ? 48 : 32
+            )
+            XCTAssertEqual(createRC, GAL_OK)
+            XCTAssertNotNil(handle)
+
+            let loadRC = gameDir.path.withCString { rootC in
+                apkURL.path.withCString { entryC in
+                    "utf-8".withCString { encC in
+                        var launch = gal_game_launch_params_t()
+                        launch.game_root_path = rootC
+                        launch.entry_file_path = entryC
+                        launch.encoding_override = encC
+                        launch.viewport_width = 240
+                        launch.viewport_height = 160
+                        launch.viewport_scale = 1.0
+                        return gal_core_load_game(handle, &launch)
+                    }
+                }
+            }
+            let loadErr = gal_core_get_last_error(handle).map { String(cString: $0) } ?? "<nil>"
+            XCTAssertEqual(loadRC, GAL_OK, "ARM32 APK load failed (useJIT=\(useJIT)): \(loadErr) logs=\(box.logMessages)")
+
+            // 1. Wait for initial crimson ANativeWindow fill: RGBA(0xE0, 0x20, 0x40, 0xFF)
+            var sawCrimson = false
+            for _ in 0..<250 {
+                XCTAssertEqual(gal_core_frame_step(handle, 0.016), GAL_OK)
+                var surf = gal_video_surface_t()
+                if gal_core_get_video_surface(handle, &surf) == GAL_OK,
+                   surf.backend == GAL_SURFACE_BACKEND_SOFTWARE_BUFFER,
+                   let px = surf.pixel_buffer {
+                    let b = px.assumingMemoryBound(to: UInt8.self)
+                    if b[0] == 0xE0 && b[1] == 0x20 && b[2] == 0x40 && b[3] == 0xFF {
+                        sawCrimson = true
+                        break
+                    }
+                }
+                usleep(10_000)
+            }
+            XCTAssertTrue(sawCrimson, "Expected ARM32 ANativeWindow crimson frame (useJIT=\(useJIT)); logs=\(box.logMessages)")
+
+            let joinedInit = box.logMessages.joined(separator: "\n")
+            if useJIT {
+                XCTAssertTrue(joinedInit.contains("Dynarmic ARM32->ARM64 JIT active"), "Expected Dynarmic active log: \(joinedInit)")
+            } else {
+                XCTAssertTrue(joinedInit.contains("Husk Pure-C ARM32 interpreter fallback"), "Expected Pure-C fallback log: \(joinedInit)")
+            }
+            XCTAssertTrue(joinedInit.contains("ARM32 NDK svc+getpid OK"), "Expected ARM32 SVC #0 __NR_getpid verification log (useJIT=\(useJIT)): \(joinedInit)")
+
+            // 2. Verify AAudio 48kHz stereo non-zero waveform generated by ARM32 callback
+            var peakAudio: Float = 0.0
+            var pcm = [Float](repeating: 0.0, count: 512 * 2)
+            for _ in 0..<120 {
+                let frames = pcm.withUnsafeMutableBufferPointer { buf in
+                    gal_core_audio_callback(handle, buf.baseAddress, 512, 48000, 2)
+                }
+                for s in pcm.prefix(Int(frames) * 2) {
+                    XCTAssertFalse(s.isNaN)
+                    let a = abs(s)
+                    if a > peakAudio { peakAudio = a }
+                }
+                if peakAudio > 0.05 { break }
+                usleep(10_000)
+            }
+            XCTAssertGreaterThan(peakAudio, 0.05, "Expected audible ARM32 AAudio waveform (useJIT=\(useJIT)); logs=\(box.logMessages)")
+
+            // 3. Inject pointer down/up -> ARM32 AInputQueue looper callback repaints cyan RGBA(0x20, 0xE0, 0xF0, 0xFF)
+            var downEvt = gal_input_event_t()
+            downEvt.type = GAL_INPUT_POINTER_DOWN
+            downEvt.x = 0.5
+            downEvt.y = 0.5
+            downEvt.pointer_id = 0
+            XCTAssertEqual(gal_core_send_input(handle, &downEvt), GAL_OK)
+
+            var upEvt = gal_input_event_t()
+            upEvt.type = GAL_INPUT_POINTER_UP
+            upEvt.x = 0.5
+            upEvt.y = 0.5
+            upEvt.pointer_id = 0
+            XCTAssertEqual(gal_core_send_input(handle, &upEvt), GAL_OK)
+
+            var sawCyan = false
+            for _ in 0..<250 {
+                XCTAssertEqual(gal_core_frame_step(handle, 0.016), GAL_OK)
+                var surf = gal_video_surface_t()
+                if gal_core_get_video_surface(handle, &surf) == GAL_OK,
+                   surf.backend == GAL_SURFACE_BACKEND_SOFTWARE_BUFFER,
+                   let px = surf.pixel_buffer {
+                    let b = px.assumingMemoryBound(to: UInt8.self)
+                    if b[0] == 0x20 && b[1] == 0xE0 && b[2] == 0xF0 && b[3] == 0xFF {
+                        sawCyan = true
+                        break
+                    }
+                }
+                usleep(10_000)
+            }
+            XCTAssertTrue(sawCyan, "Expected ARM32 AInputQueue touch repaint to cyan (useJIT=\(useJIT)); logs=\(box.logMessages)")
+            XCTAssertTrue(box.logMessages.joined(separator: "\n").contains("ARM32 NDK touch->cyan"))
+
+            // 4. 4GB RAM ceiling check (< 1.3 GB)
+            var vmInfo = task_vm_info_data_t()
+            var infoCount = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride)
+            let kernRC = withUnsafeMutablePointer(to: &vmInfo) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: Int(infoCount)) { intPtr in
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &infoCount)
+                }
+            }
+            XCTAssertEqual(kernRC, KERN_SUCCESS)
+            XCTAssertLessThan(vmInfo.phys_footprint, 1_300 * 1024 * 1024, "GalDroidCore 32-bit mode exceeded 1.3GB RAM ceiling (useJIT=\(useJIT))")
+
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+        }
+    }
+
+    // MARK: - Self-contained ARMv7-A ELF32 Builder for Phase 8b Tier 3 Tests
+
+    private final class ARM32Asm {
+        var words: [UInt32] = []
+        var labels: [String: Int] = [:]
+        var fixups: [(index: Int, label: String, cond: UInt32, link: Bool)] = []
+        let baseVAddr: UInt32
+
+        init(baseVAddr: UInt32) { self.baseVAddr = baseVAddr }
+        var curVAddr: UInt32 { baseVAddr + UInt32(words.count * 4) }
+
+        func mark(_ label: String) { labels[label] = words.count }
+        func emit(_ insn: UInt32) { words.append(insn) }
+
+        func push(_ mask: UInt16) { emit(0xE92D_0000 | UInt32(mask)) }
+        func pop(_ mask: UInt16) { emit(0xE8BD_0000 | UInt32(mask)) }
+        func movReg(_ rd: UInt32, _ rm: UInt32) { emit(0xE1A0_0000 | (rd << 12) | rm) }
+        func movImm(_ rd: UInt32, _ imm8: UInt8) { emit(0xE3A0_0000 | (rd << 12) | UInt32(imm8)) }
+        func movw(_ rd: UInt32, _ imm16: UInt16) {
+            let v = UInt32(imm16)
+            emit(0xE300_0000 | (((v >> 12) & 0xF) << 16) | (rd << 12) | (v & 0xFFF))
+        }
+        func movt(_ rd: UInt32, _ imm16: UInt16) {
+            let v = UInt32(imm16)
+            emit(0xE340_0000 | (((v >> 12) & 0xF) << 16) | (rd << 12) | (v & 0xFFF))
+        }
+        func addImm(_ rd: UInt32, _ rn: UInt32, _ imm12: UInt32) {
+            if imm12 <= 0xFF {
+                emit(0xE280_0000 | (rn << 16) | (rd << 12) | imm12)
+            } else {
+                // Use shifted imm8 or load helper via R12 scratch: only called with small aligned <= 0x220 constants
+                precondition((imm12 & 0x3) == 0 && (imm12 >> 2) <= 0xFF, "Unsupported addImm \(imm12)")
+                emit(0xE280_0F00 | (rn << 16) | (rd << 12) | (imm12 >> 2))
+            }
+        }
+        func subImm(_ rd: UInt32, _ rn: UInt32, _ imm8: UInt8) {
+            emit(0xE240_0000 | (rn << 16) | (rd << 12) | UInt32(imm8))
+        }
+        func addReg(_ rd: UInt32, _ rn: UInt32, _ rm: UInt32) {
+            emit(0xE080_0000 | (rn << 16) | (rd << 12) | rm)
+        }
+        func cmpImm(_ rn: UInt32, _ imm8: UInt8) { emit(0xE350_0000 | (rn << 16) | UInt32(imm8)) }
+        func cmpReg(_ rn: UInt32, _ rm: UInt32) { emit(0xE150_0000 | (rn << 16) | rm) }
+        func tstImm(_ rn: UInt32, _ imm8: UInt8) { emit(0xE310_0000 | (rn << 16) | UInt32(imm8)) }
+        func ldr(_ rt: UInt32, _ rn: UInt32, _ off12: UInt32) {
+            emit(0xE590_0000 | (rn << 16) | (rt << 12) | (off12 & 0xFFF))
+        }
+        func str(_ rt: UInt32, _ rn: UInt32, _ off12: UInt32) {
+            emit(0xE580_0000 | (rn << 16) | (rt << 12) | (off12 & 0xFFF))
+        }
+        func svc(_ imm24: UInt32 = 0) { emit(0xEF00_0000 | (imm24 & 0x00FF_FFFF)) }
+        func bx(_ rm: UInt32) { emit(0xE12F_FF10 | rm) }
+        func blx(_ rm: UInt32) { emit(0xE12F_FF30 | rm) }
+
+        func b(_ label: String) { fixups.append((words.count, label, 0xE, false)); emit(0xEA00_0000) }
+        func bl(_ label: String) { fixups.append((words.count, label, 0xE, true)); emit(0xEB00_0000) }
+        func bCond(_ cond: UInt32, _ label: String) { fixups.append((words.count, label, cond, false)); emit((cond << 28) | 0x0A00_0000) }
+
+        func setDataBaseR9(_ dataBaseVAddr: UInt32) {
+            let here = curVAddr
+            let pcAtAdd = here + 16 // movw(+0), movt(+4), add pc(+8 -> pc=here+16)
+            let delta = UInt32(bitPattern: Int32(bitPattern: dataBaseVAddr) &- Int32(bitPattern: pcAtAdd))
+            movw(9, UInt16(delta & 0xFFFF))
+            movt(9, UInt16((delta >> 16) & 0xFFFF))
+            addReg(9, 15, 9)
+        }
+
+        func finalize() -> Data {
+            var copy = words
+            for f in fixups {
+                guard let dst = labels[f.label] else { fatalError("Missing ARM32 label \(f.label)") }
+                let diffWords = dst - (f.index + 2)
+                let imm24 = UInt32(bitPattern: Int32(diffWords)) & 0x00FF_FFFF
+                let opcode: UInt32 = f.link ? 0x0B00_0000 : 0x0A00_0000
+                copy[f.index] = (f.cond << 28) | opcode | imm24
+            }
+            var out = Data(capacity: copy.count * 4)
+            for w in copy {
+                out.append(UInt8(w & 0xFF))
+                out.append(UInt8((w >> 8) & 0xFF))
+                out.append(UInt8((w >> 16) & 0xFF))
+                out.append(UInt8((w >> 24) & 0xFF))
+            }
+            return out
+        }
+    }
+
+    private static func buildAndroidNDKDemoELF32() -> Data {
+        let codeVAddr: UInt32 = 0x1000
+        let dataVAddr: UInt32 = 0x2000
+
+        let a = ARM32Asm(baseVAddr: codeVAddr)
+
+        // Mask bits: R0..R12 + LR(14) + PC(15)
+        // 1. ANativeActivity_onCreate(r0 = na, r1 = savedState, r2 = savedStateSize)
+        a.mark("ANativeActivity_onCreate")
+        a.push(0x42B0) // {R4, R5, R7, R9, LR}
+        a.movReg(4, 0)
+        a.setDataBaseR9(dataVAddr)
+        a.ldr(5, 4, 0)       // cb32_va = na->callbacks
+        a.ldr(0, 9, 0x8C); a.str(0, 5, 28) // onNativeWindowCreated
+        a.ldr(0, 9, 0x90); a.str(0, 5, 44) // onInputQueueCreated
+        a.ldr(0, 9, 0x94); a.str(0, 5, 20) // onDestroy
+
+        // Exercise Linux ARM32 EABI SVC #0 with __NR_getpid (r7 = 20)
+        a.movImm(7, 20)
+        a.movImm(0, 0)
+        a.svc(0)
+        a.cmpImm(0, 0)
+        a.bCond(13, "skip_svc_log") // LE if pid <= 0
+        a.movImm(0, 4)
+        a.ldr(1, 9, 0x80) // "GalDemo32"
+        a.ldr(2, 9, 0x84) // "ARM32 NDK svc+getpid OK"
+        a.ldr(12, 9, 0x00); a.blx(12) // __android_log_write
+        a.mark("skip_svc_log")
+
+        // Create, configure & start 48kHz stereo I16 AAudio stream
+        a.addImm(0, 9, 0x20C) // &g_aaBuilder
+        a.ldr(12, 9, 0x1C); a.blx(12) // AAudio_createStreamBuilder
+        a.cmpImm(0, 0)
+        a.bCond(1, "aa_done") // NE
+        a.ldr(5, 9, 0x20C)
+        a.movReg(0, 5); a.movImm(1, 1); a.ldr(12, 9, 0x20); a.blx(12) // setFormat(I16=1)
+        a.movReg(0, 5); a.movw(1, 48000); a.ldr(12, 9, 0x24); a.blx(12) // setSampleRate(48000)
+        a.movReg(0, 5); a.movImm(1, 2); a.ldr(12, 9, 0x28); a.blx(12) // setChannelCount(2)
+        a.movReg(0, 5); a.ldr(1, 9, 0x9C); a.movImm(2, 0); a.ldr(12, 9, 0x2C); a.blx(12) // setDataCallback
+        a.movReg(0, 5); a.addImm(1, 9, 0x210); a.ldr(12, 9, 0x30); a.blx(12) // openStream
+        a.cmpImm(0, 0)
+        a.bCond(1, "aa_done") // NE
+        a.ldr(0, 9, 0x210); a.ldr(12, 9, 0x34); a.blx(12) // requestStart
+        a.mark("aa_done")
+        a.pop(0x82B0) // {R4, R5, R7, R9, PC}
+
+        // 2. onNativeWindowCreated(r0 = na, r1 = win)
+        a.mark("onNativeWindowCreated")
+        a.push(0x4210) // {R4, R9, LR}
+        a.setDataBaseR9(dataVAddr)
+        a.str(1, 9, 0x200) // g_window
+        a.movReg(0, 1)
+        a.movw(1, 0x20E0); a.movt(1, 0xFF40) // crimson RGBA(0xE0, 0x20, 0x40, 0xFF)
+        a.bl("fill_window")
+        a.pop(0x8210)
+
+        // 3. onInputQueueCreated(r0 = na, r1 = queue)
+        a.mark("onInputQueueCreated")
+        a.push(0x4230) // {R4, R5, R9, LR}
+        a.setDataBaseR9(dataVAddr)
+        a.str(1, 9, 0x204) // g_inputQueue
+        a.ldr(12, 9, 0x0C); a.blx(12) // ALooper_forThread
+        a.movReg(1, 0)
+        a.ldr(0, 9, 0x204)
+        a.movImm(2, 1)
+        a.ldr(3, 9, 0x98) // input_cb
+        a.subImm(13, 13, 8)
+        a.movImm(5, 0)
+        a.str(5, 13, 0) // 5th arg data = NULL
+        a.ldr(12, 9, 0x10); a.blx(12) // AInputQueue_attachLooper
+        a.addImm(13, 13, 8)
+        a.pop(0x8230)
+
+        // 4. input_cb(r0 = fd, r1 = events, r2 = data) -> int 1
+        a.mark("input_cb")
+        a.push(0x4230) // {R4, R5, R9, LR}
+        a.setDataBaseR9(dataVAddr)
+        a.ldr(4, 9, 0x204)
+        a.cmpImm(4, 0)
+        a.bCond(0, "input_done") // EQ
+        a.mark("input_loop")
+        a.movReg(0, 4); a.addImm(1, 9, 0x208); a.ldr(12, 9, 0x14); a.blx(12) // getEvent
+        a.cmpImm(0, 0)
+        a.bCond(11, "input_done") // LT
+        a.movReg(0, 4); a.ldr(1, 9, 0x208); a.movImm(2, 1); a.ldr(12, 9, 0x18); a.blx(12) // finishEvent
+        a.movImm(0, 4); a.ldr(1, 9, 0x80); a.ldr(2, 9, 0x88); a.ldr(12, 9, 0x00); a.blx(12) // log "ARM32 NDK touch->cyan"
+        a.ldr(0, 9, 0x200)
+        a.movw(1, 0xE020); a.movt(1, 0xFFF0) // cyan RGBA(0x20, 0xE0, 0xF0, 0xFF)
+        a.bl("fill_window")
+        a.b("input_loop")
+        a.mark("input_done")
+        a.movImm(0, 1)
+        a.pop(0x8230)
+
+        // 5. fill_window(r0 = window, r1 = colorRGBA)
+        a.mark("fill_window")
+        a.push(0x47F0) // {R4..R10, LR}
+        a.setDataBaseR9(dataVAddr)
+        a.movReg(4, 0)
+        a.movReg(5, 1)
+        a.cmpImm(4, 0)
+        a.bCond(0, "fw_done")
+        a.movReg(0, 4); a.addImm(1, 9, 0x220); a.movImm(2, 0); a.ldr(12, 9, 0x04); a.blx(12) // lock
+        a.cmpImm(0, 0)
+        a.bCond(1, "fw_done") // NE
+        a.ldr(6, 9, 0x220) // width
+        a.ldr(7, 9, 0x224) // height
+        a.ldr(8, 9, 0x228) // stride
+        a.ldr(10, 9, 0x230) // bits_va
+        a.cmpImm(10, 0)
+        a.bCond(0, "fw_unlock")
+        a.addReg(8, 8, 8); a.addReg(8, 8, 8) // R8 = stride * 4 bytes
+        a.movImm(2, 0) // y = 0
+        a.mark("fw_row")
+        a.cmpReg(2, 7)
+        a.bCond(10, "fw_unlock") // GE
+        a.movReg(3, 10)
+        a.movReg(11, 6)
+        a.mark("fw_col")
+        a.cmpImm(11, 0)
+        a.bCond(0, "fw_next_row")
+        a.str(5, 3, 0)
+        a.addImm(3, 3, 4)
+        a.subImm(11, 11, 1)
+        a.b("fw_col")
+        a.mark("fw_next_row")
+        a.addReg(10, 10, 8)
+        a.addImm(2, 2, 1)
+        a.b("fw_row")
+        a.mark("fw_unlock")
+        a.movReg(0, 4); a.ldr(12, 9, 0x08); a.blx(12) // unlockAndPost
+        a.mark("fw_done")
+        a.pop(0x87F0) // {R4..R10, PC}
+
+        // 6. aaudio_cb(r0 = stream, r1 = ud, r2 = pcm, r3 = numFrames) -> 0 (continue)
+        a.mark("aaudio_cb")
+        a.push(0x4030) // {R4, R5, LR}
+        a.movImm(4, 0)
+        a.mark("aa_loop")
+        a.cmpReg(4, 3)
+        a.bCond(10, "aa_cb_done") // GE
+        a.tstImm(4, 32)
+        a.bCond(1, "aa_neg") // NE -> phase 1 negative
+        a.movw(5, 0x2EE0); a.movt(5, 0x2EE0) // +12000 L/R
+        a.b("aa_store")
+        a.mark("aa_neg")
+        a.movw(5, 0xD120); a.movt(5, 0xD120) // -12000 L/R
+        a.mark("aa_store")
+        a.str(5, 2, 0)
+        a.addImm(2, 2, 4)
+        a.addImm(4, 4, 1)
+        a.b("aa_loop")
+        a.mark("aa_cb_done")
+        a.movImm(0, 0)
+        a.pop(0x8030) // {R4, R5, PC}
+
+        // 7. onDestroy(r0 = na)
+        a.mark("onDestroy")
+        a.push(0x4210) // {R4, R9, LR}
+        a.setDataBaseR9(dataVAddr)
+        a.ldr(4, 9, 0x210)
+        a.cmpImm(4, 0)
+        a.bCond(0, "od_done")
+        a.movReg(0, 4); a.ldr(12, 9, 0x38); a.blx(12) // AAudioStream_requestStop
+        a.movReg(0, 4); a.ldr(12, 9, 0x3C); a.blx(12) // AAudioStream_close
+        a.movImm(0, 0); a.str(0, 9, 0x210)
+        a.mark("od_done")
+        a.pop(0x8210)
+
+        let codeBytes = a.finalize()
+        func labelVA(_ name: String) -> UInt32 { codeVAddr + UInt32(a.labels[name]! * 4) }
+
+        let importedNames = [
+            "__android_log_write",              // GOT 0x00
+            "ANativeWindow_lock",               // GOT 0x04
+            "ANativeWindow_unlockAndPost",      // GOT 0x08
+            "ALooper_forThread",                // GOT 0x0C
+            "AInputQueue_attachLooper",         // GOT 0x10
+            "AInputQueue_getEvent",             // GOT 0x14
+            "AInputQueue_finishEvent",          // GOT 0x18
+            "AAudio_createStreamBuilder",       // GOT 0x1C
+            "AAudioStreamBuilder_setFormat",    // GOT 0x20
+            "AAudioStreamBuilder_setSampleRate",// GOT 0x24
+            "AAudioStreamBuilder_setChannelCount",// GOT 0x28
+            "AAudioStreamBuilder_setDataCallback",// GOT 0x2C
+            "AAudioStreamBuilder_openStream",   // GOT 0x30
+            "AAudioStream_requestStart",        // GOT 0x34
+            "AAudioStream_requestStop",         // GOT 0x38
+            "AAudioStream_close"                // GOT 0x3C
+        ]
+        let onCreateSymName = "ANativeActivity_onCreate"
+
+        // Lay out .dynstr, .dynsym, .hash, .rel.dyn, .dynamic above 0x2400 inside PT_LOAD 0
+        var strtab = Data([0])
+        var importStrOffs = [UInt32]()
+        for nm in importedNames {
+            importStrOffs.append(UInt32(strtab.count))
+            strtab.append(contentsOf: nm.utf8); strtab.append(0)
+        }
+        let onCreateStrOff = UInt32(strtab.count)
+        strtab.append(contentsOf: onCreateSymName.utf8); strtab.append(0)
+
+        let totalSyms = 1 + importedNames.count + 1
+        let onCreateSymIdx = totalSyms - 1
+
+        var elf = Data(repeating: 0, count: 0x3000)
+        func putLE16(_ off: Int, _ v: UInt16) {
+            elf[off] = UInt8(v & 0xFF); elf[off + 1] = UInt8((v >> 8) & 0xFF)
+        }
+        func putLE32(_ off: Int, _ v: UInt32) {
+            elf[off] = UInt8(v & 0xFF); elf[off + 1] = UInt8((v >> 8) & 0xFF)
+            elf[off + 2] = UInt8((v >> 16) & 0xFF); elf[off + 3] = UInt8((v >> 24) & 0xFF)
+        }
+        func putData(_ off: Int, _ d: Data) { elf.replaceSubrange(off..<(off + d.count), with: d) }
+        func putCStr(_ off: Int, _ s: String) {
+            let b = Array(s.utf8) + [0]
+            elf.replaceSubrange(off..<(off + b.count), with: b)
+        }
+
+        // Write .text
+        precondition(codeVAddr + UInt32(codeBytes.count) <= dataVAddr, "ARM32 code overran dataVAddr")
+        putData(Int(codeVAddr), codeBytes)
+
+        // Write constant strings & R_ARM_RELATIVE pointer slots
+        putCStr(Int(dataVAddr + 0x100), "GalDemo32")
+        putCStr(Int(dataVAddr + 0x110), "ARM32 NDK svc+getpid OK")
+        putCStr(Int(dataVAddr + 0x130), "ARM32 NDK touch->cyan")
+
+        let relSlots: [(off: UInt32, target: UInt32)] = [
+            (dataVAddr + 0x80, dataVAddr + 0x100),
+            (dataVAddr + 0x84, dataVAddr + 0x110),
+            (dataVAddr + 0x88, dataVAddr + 0x130),
+            (dataVAddr + 0x8C, labelVA("onNativeWindowCreated")),
+            (dataVAddr + 0x90, labelVA("onInputQueueCreated")),
+            (dataVAddr + 0x94, labelVA("onDestroy")),
+            (dataVAddr + 0x98, labelVA("input_cb")),
+            (dataVAddr + 0x9C, labelVA("aaudio_cb"))
+        ]
+        for s in relSlots { putLE32(Int(s.off), s.target) }
+
+        // .dynstr at 0x2400
+        let strtabOff = 0x2400
+        putData(strtabOff, strtab)
+
+        // .hash at 0x2600 (nbucket=1, nchain=totalSyms)
+        let hashOff = 0x2600
+        putLE32(hashOff + 0, 1)
+        putLE32(hashOff + 4, UInt32(totalSyms))
+
+        // .dynsym at 0x2640 (16B each)
+        let symtabOff = 0x2640
+        for (i, soff) in importStrOffs.enumerated() {
+            let e = symtabOff + (i + 1) * 16
+            putLE32(e + 0, soff)
+            elf[e + 12] = 0x12 // STB_GLOBAL | STT_FUNC
+            putLE16(e + 14, 0) // SHN_UNDEF
+        }
+        let expSym = symtabOff + onCreateSymIdx * 16
+        putLE32(expSym + 0, onCreateStrOff)
+        putLE32(expSym + 4, labelVA("ANativeActivity_onCreate"))
+        elf[expSym + 12] = 0x12
+        putLE16(expSym + 14, 1)
+
+        // .rel.dyn at 0x2840 (8B each: off, info)
+        let relOff = 0x2840
+        var relCursor = relOff
+        for i in 0..<importedNames.count {
+            putLE32(relCursor + 0, dataVAddr + UInt32(i * 4))
+            putLE32(relCursor + 4, (UInt32(i + 1) << 8) | 21) // R_ARM_GLOB_DAT
+            relCursor += 8
+        }
+        for s in relSlots {
+            putLE32(relCursor + 0, s.off)
+            putLE32(relCursor + 4, 23) // R_ARM_RELATIVE
+            relCursor += 8
+        }
+        let relSize = UInt32(relCursor - relOff)
+
+        // .dynamic at 0x2A80 (8B each)
+        let dynOff = 0x2A80
+        let dynEntries: [(UInt32, UInt32)] = [
+            (4, UInt32(hashOff)),     // DT_HASH
+            (5, UInt32(strtabOff)),   // DT_STRTAB
+            (6, UInt32(symtabOff)),   // DT_SYMTAB
+            (11, 16),                 // DT_SYMENT
+            (17, UInt32(relOff)),     // DT_REL
+            (18, relSize),            // DT_RELSZ
+            (0, 0)                    // DT_NULL
+        ]
+        for (i, d) in dynEntries.enumerated() {
+            putLE32(dynOff + i * 8 + 0, d.0)
+            putLE32(dynOff + i * 8 + 4, d.1)
+        }
+        let dynSize = UInt32(dynEntries.count * 8)
+
+        // ELF32 Header (52B) + 2 PHDRs (64B)
+        let ehMagic: [UInt8] = [0x7F, 0x45, 0x4C, 0x46, 1, 1, 1, 0]
+        elf.replaceSubrange(0..<8, with: ehMagic)
+        putLE16(16, 3)            // ET_DYN
+        putLE16(18, 40)           // EM_ARM
+        putLE32(20, 1)            // EV_CURRENT
+        putLE32(24, 0)
+        putLE32(28, 52)           // e_phoff
+        putLE32(36, 0x0500_0000)  // EABI v5
+        putLE16(40, 52)           // e_ehsize
+        putLE16(42, 32)           // e_phentsize
+        putLE16(44, 2)            // e_phnum
+
+        // PHDR 0: PT_LOAD RWE
+        let p0 = 52
+        putLE32(p0 + 0, 1)
+        putLE32(p0 + 4, 0)
+        putLE32(p0 + 8, 0)
+        putLE32(p0 + 12, 0)
+        putLE32(p0 + 16, UInt32(elf.count))
+        putLE32(p0 + 20, UInt32(elf.count + 0x1000))
+        putLE32(p0 + 24, 7)
+        putLE32(p0 + 28, 0x1000)
+
+        // PHDR 1: PT_DYNAMIC RW
+        let p1 = 52 + 32
+        putLE32(p1 + 0, 2)
+        putLE32(p1 + 4, UInt32(dynOff))
+        putLE32(p1 + 8, UInt32(dynOff))
+        putLE32(p1 + 12, UInt32(dynOff))
+        putLE32(p1 + 16, dynSize)
+        putLE32(p1 + 20, dynSize)
+        putLE32(p1 + 24, 6)
+        putLE32(p1 + 28, 4)
+
+        return elf
+    }
 }

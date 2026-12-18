@@ -243,6 +243,8 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreWin32" / "src" / "lib.rs",
         ROOT / "Cores" / "GalCoreWin32" / "gal_core_win32.c",
         ROOT / "Cores" / "GalCoreDroid" / "gal_core_droid.c",
+        ROOT / "Cores" / "GalCoreDroid" / "gal_dynarmic_bridge.h",
+        ROOT / "Cores" / "GalCoreDroid" / "gal_dynarmic_bridge.cpp",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Scripts" / "patch-xsystem35-ios.py",
