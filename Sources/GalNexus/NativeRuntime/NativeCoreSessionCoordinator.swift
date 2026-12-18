@@ -106,7 +106,8 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         loadError = nil
 
         coreBridge.registerBuiltinNativeCores()
-        memoryManager.acquireArena(.tier1NativeOrWeb)
+        let arenaTier: MemoryArenaTier = game.effectiveEngine.camp == .tier2Win32 ? .tier2Win32 : .tier1NativeOrWeb
+        memoryManager.acquireArena(arenaTier)
         jitManager.refreshStatus(reason: .preGameLaunch)
 
         let loc: ResolvedGameLocation

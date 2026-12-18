@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.6.1"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "8"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -69,6 +69,8 @@ targets:
       - framework: prebuilt/xcframeworks/GalCoreSiglus.xcframework
         embed: false
       - framework: prebuilt/xcframeworks/GalCoreYuris.xcframework
+        embed: false
+      - framework: prebuilt/xcframeworks/GalCoreWin32.xcframework
         embed: false
       - framework: prebuilt/xcframeworks/libEGL.xcframework
         embed: true

@@ -113,6 +113,7 @@ def check_yaml_files() -> None:
         "prebuilt/xcframeworks/GalCoreArtemis.xcframework",
         "prebuilt/xcframeworks/GalCoreSiglus.xcframework",
         "prebuilt/xcframeworks/GalCoreYuris.xcframework",
+        "prebuilt/xcframeworks/GalCoreWin32.xcframework",
         "prebuilt/xcframeworks/libEGL.xcframework",
         "prebuilt/xcframeworks/libGLESv2.xcframework",
         "prebuilt/xcframeworks/GalSharedDeps.xcframework",
@@ -236,6 +237,9 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Cores" / "GalCoreSiglus" / "src" / "lib.rs",
         ROOT / "Cores" / "GalCoreSiglus" / "gal_core_siglus.c",
         ROOT / "Cores" / "GalCoreYuris" / "gal_core_yuris.c",
+        ROOT / "Cores" / "GalCoreWin32" / "Cargo.toml",
+        ROOT / "Cores" / "GalCoreWin32" / "src" / "lib.rs",
+        ROOT / "Cores" / "GalCoreWin32" / "gal_core_win32.c",
         ROOT / "Scripts" / "patch-cpython-ios.py",
         ROOT / "Scripts" / "patch-renpy-ios.py",
         ROOT / "Scripts" / "patch-xsystem35-ios.py",
@@ -245,7 +249,9 @@ def check_swift_and_c_rules() -> None:
         ROOT / "Scripts" / "patch-mkxpz-ios.py",
         ROOT / "Scripts" / "patch-artemis-ios.py",
         ROOT / "Scripts" / "patch-siglus-ios.py",
+        ROOT / "Scripts" / "patch-retrowin32-ios.py",
         ROOT / "docs" / "Phase6-Upstream-Audit.md",
+        ROOT / "docs" / "RFC-Phase7-Win32Core.md",
         ROOT / "Sources" / "GalNexus" / "NativeRuntime" / "GalMetalShaders.metal",
         ROOT / "Sources" / "GalNexus" / "Theme" / "AnimeTheme.swift",
     ]
@@ -267,6 +273,7 @@ def check_swift_and_c_rules() -> None:
         "gal_core_artemis_register",
         "gal_core_siglus_register",
         "gal_core_yuris_register",
+        "gal_core_win32_register",
     ]:
         if req_reg not in native_hdr:
             fail(f"CoreABI/include/gal_native_cores.h missing {req_reg}")
