@@ -1812,4 +1812,734 @@ final class CoreABITests: XCTestCase {
         pePut(dataRawOff, dataSec)
         return Data(pe)
     }
+
+    func testPhase7BBlinkJITAndNonJITFallbackConsistency() throws {
+        XCTAssertEqual(gal_core_win32_register(), GAL_OK)
+
+        let (peData, expectedHash) = Self.buildBlinkChecksumAndShell32PE32()
+
+        func runMode(jitAvailable: Bool, jitEnabled: Bool) throws -> (Data, [String]) {
+            let fm = FileManager.default
+            let workDir = fm.temporaryDirectory.appendingPathComponent("GalBlinkMode-\(UUID().uuidString)", isDirectory: true)
+            let gameDir = workDir.appendingPathComponent("game", isDirectory: true)
+            let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+            let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+            let fontDir = workDir.appendingPathComponent("fonts", isDirectory: true)
+            try fm.createDirectory(at: gameDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: fontDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: workDir) }
+
+            try peData.write(to: gameDir.appendingPathComponent("blink_bench.exe"))
+
+            final class LogBox {
+                var logs: [String] = []
+            }
+            let box = LogBox()
+            var cfg = gal_core_init_config_t()
+            cfg.abi_version = GAL_CORE_ABI_VERSION
+            cfg.jit_available = jitAvailable
+            cfg.jit_enabled = jitEnabled
+            cfg.jit_code_cache_limit_mb = 32
+            cfg.texture_cache_limit_mb = 384
+            cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+            cfg.log_cb = { _, _, msg, rawUD in
+                guard let rawUD, let msg else { return }
+                Unmanaged<LogBox>.fromOpaque(rawUD).takeUnretainedValue().logs.append(String(cString: msg))
+            }
+
+            var handle: OpaquePointer?
+            let initRC: gal_result_t = saveDir.path.withCString { cSave in
+                cacheDir.path.withCString { cCache in
+                    fontDir.path.withCString { cFonts in
+                        "shift_jis".withCString { cEnc in
+                            cfg.save_dir_path = cSave
+                            cfg.cache_dir_path = cCache
+                            cfg.font_dir_path = cFonts
+                            cfg.default_encoding = cEnc
+                            return "galnexus.win32".withCString { gal_core_init($0, &cfg, &handle) }
+                        }
+                    }
+                }
+            }
+            XCTAssertEqual(initRC, GAL_OK)
+            XCTAssertNotNil(handle)
+            defer {
+                if handle != nil {
+                    gal_core_teardown(&handle)
+                }
+            }
+
+            let loadRC: gal_result_t = gameDir.path.withCString { cRoot in
+                "shift_jis".withCString { cEnc in
+                    var launch = gal_game_launch_params_t()
+                    launch.game_root_path = cRoot
+                    launch.encoding_override = cEnc
+                    launch.viewport_width = 320
+                    launch.viewport_height = 240
+                    launch.viewport_scale = 1.0
+                    return gal_core_load_game(handle, &launch)
+                }
+            }
+            XCTAssertEqual(loadRC, GAL_OK, "Blink load failed: \(box.logs)")
+
+            var exited = false
+            for _ in 0..<80 {
+                let rc = gal_core_frame_step(handle, 0.016)
+                if rc == GAL_ERR_CANCELLED {
+                    exited = true
+                    break
+                }
+                XCTAssertEqual(rc, GAL_OK, "Blink step failed: \(box.logs)")
+            }
+            XCTAssertTrue(exited, "PE32 did not complete cleanly (jit=\(jitEnabled)); logs=\(box.logs)")
+
+            let outURL = saveDir.appendingPathComponent("win32_overlay/blink_out.dat")
+            XCTAssertTrue(fm.fileExists(atPath: outURL.path))
+            let data = try Data(contentsOf: outURL)
+            gal_core_teardown(&handle)
+            XCTAssertNil(handle)
+            return (data, box.logs)
+        }
+
+        let (jitData, jitLogs) = try runMode(jitAvailable: true, jitEnabled: true)
+        let (nojitData, nojitLogs) = try runMode(jitAvailable: false, jitEnabled: false)
+
+        XCTAssertEqual(jitData, nojitData, "JIT and non-JIT fallback must produce identical guest output")
+        XCTAssertGreaterThanOrEqual(jitData.count, 44)
+        let gotHash = UInt32(jitData[0])
+            | (UInt32(jitData[1]) << 8)
+            | (UInt32(jitData[2]) << 16)
+            | (UInt32(jitData[3]) << 24)
+        XCTAssertEqual(gotHash, expectedHash)
+        let tebFlag = UInt32(jitData[4])
+            | (UInt32(jitData[5]) << 8)
+            | (UInt32(jitData[6]) << 16)
+            | (UInt32(jitData[7]) << 24)
+        XCTAssertEqual(tebFlag, 1, "Expected non-null fs:[0x18] TEB pointer inside Blink guest")
+
+        let pathStr = String(bytes: jitData[8..<44], encoding: .ascii) ?? ""
+        XCTAssertTrue(pathStr.hasPrefix("C:\\Users\\GalNexus\\AppData\\Roaming"), "Unexpected SHGetFolderPathA output: \(pathStr)")
+        XCTAssertTrue(jitLogs.contains(where: { $0.contains("BlinkJIT=true") }), "Expected BlinkJIT=true log: \(jitLogs)")
+        XCTAssertTrue(nojitLogs.contains(where: { $0.contains("BlinkJIT=false") && $0.contains("RingMB=0") }), "Expected non-JIT log: \(nojitLogs)")
+    }
+
+    func testPhase7BWin32D3D9AngleMetalRendering() throws {
+        XCTAssertEqual(gal_core_win32_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalWin32D3D9-\(UUID().uuidString)", isDirectory: true)
+        let gameDir = workDir.appendingPathComponent("game", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        let fontDir = workDir.appendingPathComponent("fonts", isDirectory: true)
+        try fm.createDirectory(at: gameDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fontDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        try Self.buildD3D9QuadTestPE32().write(to: gameDir.appendingPathComponent("d3d9_demo.exe"))
+
+        final class LogBox {
+            var logs: [String] = []
+        }
+        let box = LogBox()
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = true
+        cfg.jit_enabled = true
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+        cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+        cfg.log_cb = { _, _, msg, rawUD in
+            guard let rawUD, let msg else { return }
+            Unmanaged<LogBox>.fromOpaque(rawUD).takeUnretainedValue().logs.append(String(cString: msg))
+        }
+
+        var handle: OpaquePointer?
+        let initRC: gal_result_t = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                fontDir.path.withCString { cFonts in
+                    "utf-8".withCString { cEnc in
+                        cfg.save_dir_path = cSave
+                        cfg.cache_dir_path = cCache
+                        cfg.font_dir_path = cFonts
+                        cfg.default_encoding = cEnc
+                        return "galnexus.win32".withCString { gal_core_init($0, &cfg, &handle) }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+        defer {
+            if handle != nil {
+                gal_core_teardown(&handle)
+            }
+        }
+
+        let loadRC: gal_result_t = gameDir.path.withCString { cRoot in
+            "utf-8".withCString { cEnc in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cRoot
+                launch.encoding_override = cEnc
+                launch.viewport_width = 128
+                launch.viewport_height = 128
+                launch.viewport_scale = 1.0
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        XCTAssertEqual(loadRC, GAL_OK, "D3D9 load failed: \(box.logs)")
+
+        var exited = false
+        for _ in 0..<80 {
+            let rc = gal_core_frame_step(handle, 0.016)
+            if rc == GAL_ERR_CANCELLED {
+                exited = true
+                break
+            }
+            XCTAssertEqual(rc, GAL_OK, "D3D9 step failed: \(box.logs)")
+        }
+        XCTAssertTrue(exited, "D3D9 test PE should exit cleanly; logs=\(box.logs)")
+        XCTAssertTrue(box.logs.contains(where: { $0.contains("Win32 D3D device created (128x128") }), "Expected D3D device creation log: \(box.logs)")
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+        XCTAssertEqual(surf.width, 128)
+        XCTAssertEqual(surf.height, 128)
+        guard let pxPtr = surf.pixel_buffer else {
+            XCTFail("Expected non-null D3D9 pixel buffer")
+            return
+        }
+        let rgba = pxPtr.assumingMemoryBound(to: UInt8.self)
+        // Corner (4, 4) should retain Clear color 0xFF103060 => (0x10, 0x30, 0x60)
+        let bgOff = (4 * 128 + 4) * 4
+        XCTAssertLessThanOrEqual(abs(Int(rgba[bgOff + 0]) - 0x10), 4)
+        XCTAssertLessThanOrEqual(abs(Int(rgba[bgOff + 1]) - 0x30), 4)
+        XCTAssertLessThanOrEqual(abs(Int(rgba[bgOff + 2]) - 0x60), 4)
+        XCTAssertEqual(rgba[bgOff + 3], 0xFF)
+
+        // Textured quad center (64, 64) should reflect texture 0xFF20E060 => (0x20, 0xE0, 0x60)
+        let fgOff = (64 * 128 + 64) * 4
+        XCTAssertLessThanOrEqual(abs(Int(rgba[fgOff + 0]) - 0x20), 6)
+        XCTAssertLessThanOrEqual(abs(Int(rgba[fgOff + 1]) - 0xE0), 6)
+        XCTAssertLessThanOrEqual(abs(Int(rgba[fgOff + 2]) - 0x60), 6)
+        XCTAssertEqual(rgba[fgOff + 3], 0xFF)
+
+        gal_core_teardown(&handle)
+        XCTAssertNil(handle)
+    }
+
+    func testPhase7BKiriKiriColdDLLPluginBridge() throws {
+        XCTAssertEqual(gal_core_win32_register(), GAL_OK)
+        XCTAssertEqual(gal_core_kirikiri_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalKrkrColdDLL-\(UUID().uuidString)", isDirectory: true)
+        let pluginDir = workDir.appendingPathComponent("plugin", isDirectory: true)
+        try fm.createDirectory(at: pluginDir, withIntermediateDirectories: true)
+        defer {
+            gal_win32_reset_krkr_plugins()
+            try? fm.removeItem(at: workDir)
+        }
+
+        let dllURL = pluginDir.appendingPathComponent("cold_xp3_plug.dll")
+        try Self.buildKiriKiriColdPluginDLL().write(to: dllURL)
+
+        var res = gal_win32_krkr_plugin_result_t()
+        let ok = workDir.path.withCString { cRoot in
+            dllURL.path.withCString { cDll in
+                "cold_xp3_plug".withCString { cName in
+                    gal_win32_try_load_krkr_plugin(cRoot, cDll, cName, &res)
+                }
+            }
+        }
+        let diag = withUnsafePointer(to: res.diagnostic) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: res.diagnostic)) {
+                String(cString: $0)
+            }
+        }
+        XCTAssertTrue(ok, "Cold KiriKiri DLL bridge failed: \(diag)")
+        XCTAssertTrue(res.loaded)
+        XCTAssertTrue(res.v2link_succeeded)
+        XCTAssertEqual(res.v2link_hr, 0)
+        XCTAssertGreaterThanOrEqual(res.export_count, 1)
+        XCTAssertGreaterThanOrEqual(res.queries_handled, 1)
+
+        gal_win32_reset_krkr_plugins()
+    }
+
+    private struct SyntheticPE32Layout {
+        let imageBase: UInt32
+        let textRVA: UInt32
+        let dataRVA: UInt32
+        var dataSec: [UInt8]
+        var cursor: Int
+        let iatVAs: [String: UInt32]
+        var relocRVAs: [UInt32] = []
+
+        mutating func addReloc(_ rva: UInt32) {
+            relocRVAs.append(rva)
+        }
+
+        mutating func allocBytes(_ bytes: [UInt8]) -> UInt32 {
+            cursor = (cursor + 3) & ~3
+            let rel = cursor
+            for i in 0..<bytes.count { dataSec[rel + i] = bytes[i] }
+            cursor += bytes.count
+            return imageBase + dataRVA + UInt32(rel)
+        }
+
+        mutating func allocZeros(_ size: Int) -> UInt32 {
+            cursor = (cursor + 3) & ~3
+            let rel = cursor
+            cursor += size
+            return imageBase + dataRVA + UInt32(rel)
+        }
+    }
+
+    private static func assembleSyntheticPE32(
+        isDLL: Bool = false,
+        imports: [(String, [String])],
+        exports: [(String, UInt32)] = [],
+        builder: (_ layout: inout SyntheticPE32Layout, _ iatVAs: [String: UInt32]) -> [UInt8]
+    ) -> Data {
+        let imageBase: UInt32 = 0x0040_0000
+        let textRVA: UInt32 = 0x1000
+        let dataRVA: UInt32 = 0x2000
+        let textRawOff = 0x0400
+        let textRawSize = 0x0800
+        let dataRawOff = 0x0C00
+        let dataRawSize = 0x2000
+        let totalFileSize = dataRawOff + dataRawSize
+
+        var dataSec = [UInt8](repeating: 0, count: dataRawSize)
+        func putBytes(_ rel: Int, _ bytes: [UInt8]) {
+            for i in 0..<bytes.count { dataSec[rel + i] = bytes[i] }
+        }
+        func putU16(_ rel: Int, _ v: UInt16) {
+            putBytes(rel, [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)])
+        }
+        func putU32(_ rel: Int, _ v: UInt32) {
+            putBytes(rel, [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+        }
+
+        let descTableSize = (imports.count + 1) * 20
+        var cursor = descTableSize
+        var iatVAs: [String: UInt32] = [:]
+        var iltPos: [String: Int] = [:]
+        var iatPos: [String: Int] = [:]
+
+        for (dll, syms) in imports {
+            iltPos[dll] = cursor
+            cursor += (syms.count + 1) * 4
+            iatPos[dll] = cursor
+            for (i, sym) in syms.enumerated() {
+                iatVAs["\(dll)!\(sym)"] = imageBase + dataRVA + UInt32(cursor + i * 4)
+            }
+            cursor += (syms.count + 1) * 4
+        }
+
+        for (idx, (dll, syms)) in imports.enumerated() {
+            let descRel = idx * 20
+            let iltRel = iltPos[dll]!
+            let iatRel = iatPos[dll]!
+            for (si, sym) in syms.enumerated() {
+                cursor = (cursor + 1) & ~1
+                let hintNameRVA = dataRVA + UInt32(cursor)
+                putU16(cursor, 0)
+                putBytes(cursor + 2, Array(sym.utf8) + [0])
+                cursor += 2 + sym.utf8.count + 1
+                putU32(iltRel + si * 4, hintNameRVA)
+                putU32(iatRel + si * 4, hintNameRVA)
+            }
+            let dllNameRVA = dataRVA + UInt32(cursor)
+            putBytes(cursor, Array(dll.utf8) + [0])
+            cursor += dll.utf8.count + 1
+            putU32(descRel + 0, dataRVA + UInt32(iltRel))
+            putU32(descRel + 12, dllNameRVA)
+            putU32(descRel + 16, dataRVA + UInt32(iatRel))
+        }
+
+        var exportDirRVA: UInt32 = 0
+        var exportDirSize: UInt32 = 0
+        if !exports.isEmpty {
+            cursor = (cursor + 3) & ~3
+            let expStartRel = cursor
+            exportDirRVA = dataRVA + UInt32(expStartRel)
+            let dirSize = 40
+            let fnsRel = expStartRel + dirSize
+            let namesRel = fnsRel + exports.count * 4
+            let ordsRel = namesRel + exports.count * 4
+            var strCursor = (ordsRel + exports.count * 2 + 3) & ~3
+            let modNameRVA = dataRVA + UInt32(strCursor)
+            let modBytes = Array("cold_plug.dll".utf8) + [0]
+            putBytes(strCursor, modBytes)
+            strCursor += modBytes.count
+
+            putU32(expStartRel + 12, modNameRVA)
+            putU32(expStartRel + 16, 1) // Base
+            putU32(expStartRel + 20, UInt32(exports.count))
+            putU32(expStartRel + 24, UInt32(exports.count))
+            putU32(expStartRel + 28, dataRVA + UInt32(fnsRel))
+            putU32(expStartRel + 32, dataRVA + UInt32(namesRel))
+            putU32(expStartRel + 36, dataRVA + UInt32(ordsRel))
+
+            for (i, (ename, textOff)) in exports.enumerated() {
+                putU32(fnsRel + i * 4, textRVA + textOff)
+                let nameRVA = dataRVA + UInt32(strCursor)
+                let eb = Array(ename.utf8) + [0]
+                putBytes(strCursor, eb)
+                strCursor += eb.count
+                putU32(namesRel + i * 4, nameRVA)
+                putU16(ordsRel + i * 2, UInt16(i))
+            }
+            exportDirSize = UInt32(strCursor - expStartRel)
+            cursor = (strCursor + 15) & ~15
+        } else {
+            cursor = (cursor + 15) & ~15
+        }
+
+        var layout = SyntheticPE32Layout(
+            imageBase: imageBase,
+            textRVA: textRVA,
+            dataRVA: dataRVA,
+            dataSec: dataSec,
+            cursor: cursor,
+            iatVAs: iatVAs
+        )
+        let codeBytes = builder(&layout, iatVAs)
+        var textSec = [UInt8](repeating: 0, count: textRawSize)
+        for i in 0..<min(codeBytes.count, textRawSize) { textSec[i] = codeBytes[i] }
+
+        var relocDirRVA: UInt32 = 0
+        var relocDirSize: UInt32 = 0
+        if !layout.relocRVAs.isEmpty {
+            func relocPutU16(_ off: Int, _ v: UInt16) {
+                layout.dataSec[off] = UInt8(v & 0xFF)
+                layout.dataSec[off + 1] = UInt8((v >> 8) & 0xFF)
+            }
+            func relocPutU32(_ off: Int, _ v: UInt32) {
+                layout.dataSec[off] = UInt8(v & 0xFF)
+                layout.dataSec[off + 1] = UInt8((v >> 8) & 0xFF)
+                layout.dataSec[off + 2] = UInt8((v >> 16) & 0xFF)
+                layout.dataSec[off + 3] = UInt8((v >> 24) & 0xFF)
+            }
+            var grouped: [UInt32: [UInt32]] = [:]
+            for rva in layout.relocRVAs {
+                grouped[rva & ~UInt32(0x0FFF), default: []].append(rva)
+            }
+            var rc = (layout.cursor + 3) & ~3
+            let relocStart = rc
+            for pageRVA in grouped.keys.sorted() {
+                let entries = grouped[pageRVA]!.sorted()
+                let paddedCount = (entries.count + 1) & ~1
+                let blockSize = 8 + paddedCount * 2
+                precondition(rc + blockSize <= dataRawSize, "Synthetic PE .data overflow")
+                relocPutU32(rc, pageRVA)
+                relocPutU32(rc + 4, UInt32(blockSize))
+                for (i, rva) in entries.enumerated() {
+                    relocPutU16(rc + 8 + i * 2, UInt16(0x3000 | (rva & 0x0FFF)))
+                }
+                if paddedCount > entries.count {
+                    relocPutU16(rc + 8 + entries.count * 2, 0)
+                }
+                rc += blockSize
+            }
+            relocDirRVA = dataRVA + UInt32(relocStart)
+            relocDirSize = UInt32(rc - relocStart)
+            layout.cursor = rc
+        }
+
+        var pe = [UInt8](repeating: 0, count: totalFileSize)
+        func pePut(_ off: Int, _ bytes: [UInt8]) {
+            for i in 0..<bytes.count { pe[off + i] = bytes[i] }
+        }
+        func pePut16(_ off: Int, _ v: UInt16) {
+            pePut(off, [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)])
+        }
+        func pePut32(_ off: Int, _ v: UInt32) {
+            pePut(off, [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+        }
+
+        pePut(0x00, [0x4D, 0x5A])
+        pePut32(0x3C, 0x80)
+        pePut(0x80, [0x50, 0x45, 0x00, 0x00])
+        let coff = 0x84
+        pePut16(coff + 0, 0x014C)
+        pePut16(coff + 2, 2)
+        pePut16(coff + 16, 0x00E0)
+        pePut16(coff + 18, isDLL ? 0x2102 : 0x0102)
+
+        let opt = coff + 20
+        pePut16(opt + 0, 0x010B)
+        pePut32(opt + 4, UInt32(textRawSize))
+        pePut32(opt + 8, UInt32(dataRawSize))
+        pePut32(opt + 16, textRVA)
+        pePut32(opt + 20, textRVA)
+        pePut32(opt + 24, dataRVA)
+        pePut32(opt + 28, imageBase)
+        pePut32(opt + 32, 0x1000)
+        pePut32(opt + 36, 0x0200)
+        pePut16(opt + 40, 4)
+        pePut16(opt + 48, 4)
+        pePut32(opt + 56, dataRVA + UInt32(dataRawSize))
+        pePut32(opt + 60, 0x0400)
+        pePut16(opt + 68, 2)
+        pePut32(opt + 72, 0x0010_0000)
+        pePut32(opt + 76, 0x1000)
+        pePut32(opt + 80, 0x0010_0000)
+        pePut32(opt + 84, 0x1000)
+        pePut32(opt + 92, 16)
+        if exportDirRVA != 0 {
+            pePut32(opt + 96, exportDirRVA)
+            pePut32(opt + 100, exportDirSize)
+        }
+        pePut32(opt + 104, dataRVA)
+        pePut32(opt + 108, UInt32(descTableSize))
+        if relocDirRVA != 0 {
+            pePut32(opt + 136, relocDirRVA)
+            pePut32(opt + 140, relocDirSize)
+        }
+
+        let secOff = opt + 0xE0
+        pePut(secOff + 0, Array(".text\0\0\0".utf8))
+        pePut32(secOff + 8, UInt32(textRawSize))
+        pePut32(secOff + 12, textRVA)
+        pePut32(secOff + 16, UInt32(textRawSize))
+        pePut32(secOff + 20, UInt32(textRawOff))
+        pePut32(secOff + 36, 0x6000_0020)
+
+        let dSecOff = secOff + 40
+        pePut(dSecOff + 0, Array(".data\0\0\0".utf8))
+        pePut32(dSecOff + 8, UInt32(dataRawSize))
+        pePut32(dSecOff + 12, dataRVA)
+        pePut32(dSecOff + 16, UInt32(dataRawSize))
+        pePut32(dSecOff + 20, UInt32(dataRawOff))
+        pePut32(dSecOff + 36, 0xC000_0040)
+
+        pePut(textRawOff, textSec)
+        pePut(dataRawOff, layout.dataSec)
+        return Data(pe)
+    }
+
+    private static func buildBlinkChecksumAndShell32PE32() -> (Data, UInt32) {
+        var refHash: UInt32 = 0
+        for c in stride(from: UInt32(50_000), through: 1, by: -1) {
+            refHash = refHash &* 33
+            refHash ^= c
+            refHash = refHash &+ 0x9E37_79B9
+        }
+        let imports: [(String, [String])] = [
+            ("kernel32.dll", ["CreateFileA", "WriteFile", "CloseHandle", "ExitProcess"]),
+            ("shell32.dll", ["SHGetFolderPathA"])
+        ]
+        let pe = assembleSyntheticPE32(imports: imports) { layout, iat in
+            let vaOutBuf = layout.allocZeros(64)
+            let vaOutFile = layout.allocBytes(Array("blink_out.dat".utf8) + [0])
+            let vaHandle = layout.allocZeros(4)
+            let vaWritten = layout.allocZeros(4)
+
+            var c = [UInt8]()
+            func u32(_ v: UInt32) { c += [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
+            func pushI(_ v: UInt32) { c.append(0x68); u32(v) }
+            func pushM(_ v: UInt32) { c += [0xFF, 0x35]; u32(v) }
+            func callIAT(_ k: String) { c += [0xFF, 0x15]; u32(iat[k]!) }
+
+            // 50,000-iteration x86 loop exercised inside Blink JIT / non-JIT fallback
+            c += [0x31, 0xC0] // xor eax, eax
+            c += [0xB9]; u32(50_000) // mov ecx, 50000
+            let loopTop = c.count
+            c += [0x6B, 0xC0, 33] // imul eax, eax, 33
+            c += [0x31, 0xC8] // xor eax, ecx
+            c += [0x05]; u32(0x9E37_79B9) // add eax, 0x9E3779B9
+            c += [0x49] // dec ecx
+            let rel8 = Int8(loopTop - (c.count + 2))
+            c += [0x75, UInt8(bitPattern: rel8)] // jnz loopTop
+            c.append(0xA3); u32(vaOutBuf)
+
+            // Read TEB self pointer via fs:[0x18]
+            c += [0x64, 0xA1, 0x18, 0x00, 0x00, 0x00] // mov eax, fs:[0x18]
+            c += [0x85, 0xC0] // test eax, eax
+            c += [0x0F, 0x95, 0xC2] // setnz dl
+            c += [0x0F, 0xB6, 0xD2] // movzx edx, dl
+            c += [0x89, 0x15]; u32(vaOutBuf + 4)
+
+            // SHGetFolderPathA(NULL, CSIDL_APPDATA=0x1A, NULL, 0, vaOutBuf + 8)
+            pushI(vaOutBuf + 8); pushI(0); pushI(0); pushI(0x1A); pushI(0)
+            callIAT("shell32.dll!SHGetFolderPathA")
+
+            // CreateFileA("blink_out.dat", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0x80, 0)
+            pushI(0); pushI(0x80); pushI(2); pushI(0); pushI(0); pushI(0x4000_0000); pushI(vaOutFile)
+            callIAT("kernel32.dll!CreateFileA")
+            c.append(0xA3); u32(vaHandle)
+
+            pushI(0); pushI(vaWritten); pushI(44); pushI(vaOutBuf); pushM(vaHandle)
+            callIAT("kernel32.dll!WriteFile")
+            pushM(vaHandle)
+            callIAT("kernel32.dll!CloseHandle")
+            pushI(0)
+            callIAT("kernel32.dll!ExitProcess")
+            return c
+        }
+        return (pe, refHash)
+    }
+
+    private static func buildD3D9QuadTestPE32() -> Data {
+        let imports: [(String, [String])] = [
+            ("kernel32.dll", ["ExitProcess"]),
+            ("d3d9.dll", ["Direct3DCreate9"])
+        ]
+        return assembleSyntheticPE32(imports: imports) { layout, iat in
+            func u32Bytes(_ v: UInt32) -> [UInt8] {
+                [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)]
+            }
+            var pp = [UInt8]()
+            pp += u32Bytes(128) // BackBufferWidth
+            pp += u32Bytes(128) // BackBufferHeight
+            pp += u32Bytes(21)  // D3DFMT_A8R8G8B8
+            pp += u32Bytes(1)
+            pp += [UInt8](repeating: 0, count: 44)
+            let vaPP = layout.allocBytes(pp)
+            let vaDev = layout.allocZeros(4)
+            let vaTex = layout.allocZeros(4)
+            let vaLocked = layout.allocZeros(8)
+
+            // 4 vertices x 28 bytes (FVF = 0x144: XYZRHW | DIFFUSE | TEX1)
+            let quadCoords: [(Float, Float, Float, Float)] = [
+                (16.0, 16.0, 0.0, 0.0),
+                (112.0, 16.0, 1.0, 0.0),
+                (112.0, 112.0, 1.0, 1.0),
+                (16.0, 112.0, 0.0, 1.0)
+            ]
+            var vbytes = [UInt8]()
+            for (x, y, u, v) in quadCoords {
+                vbytes += u32Bytes(x.bitPattern)
+                vbytes += u32Bytes(y.bitPattern)
+                vbytes += u32Bytes(Float(0.0).bitPattern)
+                vbytes += u32Bytes(Float(1.0).bitPattern)
+                vbytes += u32Bytes(0xFFFF_FFFF)
+                vbytes += u32Bytes(u.bitPattern)
+                vbytes += u32Bytes(v.bitPattern)
+            }
+            let vaQuad = layout.allocBytes(vbytes)
+
+            var c = [UInt8]()
+            func u32(_ v: UInt32) { c += u32Bytes(v) }
+            func pushI(_ v: UInt32) { c.append(0x68); u32(v) }
+            func callIAT(_ k: String) { c += [0xFF, 0x15]; u32(iat[k]!) }
+            func callEaxSlot(_ slot: Int) {
+                let disp = slot * 4
+                if disp < 128 { c += [0xFF, 0x50, UInt8(disp)] }
+                else { c += [0xFF, 0x90]; u32(UInt32(disp)) }
+            }
+
+            // Direct3DCreate9(32) -> esi
+            pushI(32); callIAT("d3d9.dll!Direct3DCreate9")
+            c += [0x89, 0xC6] // mov esi, eax
+
+            // CreateDevice(esi, 0, 1, 0, 0x20, vaPP, vaDev) -> slot 16
+            pushI(vaDev); pushI(vaPP); pushI(0x20); pushI(0); pushI(1); pushI(0); c.append(0x56)
+            c += [0x8B, 0x06]; callEaxSlot(16)
+            c += [0x8B, 0x3D]; u32(vaDev) // mov edi, [vaDev]
+
+            // CreateTexture(edi, 16, 16, 1, 0, 21, 1, vaTex, 0) -> slot 23
+            pushI(0); pushI(vaTex); pushI(1); pushI(21); pushI(0); pushI(1); pushI(16); pushI(16); c.append(0x57)
+            c += [0x8B, 0x07]; callEaxSlot(23)
+            c += [0x8B, 0x1D]; u32(vaTex) // mov ebx, [vaTex]
+
+            // tex->LockRect(ebx, 0, vaLocked, 0, 0) -> slot 19
+            pushI(0); pushI(0); pushI(vaLocked); pushI(0); c.append(0x53)
+            c += [0x8B, 0x03]; callEaxSlot(19)
+
+            // Fill 16x16 pixels at [vaLocked + 4] with 0xFF20E060
+            c += [0x8B, 0x3D]; u32(vaLocked + 4) // mov edi, [vaLocked+4]
+            c.append(0xB9); u32(256) // mov ecx, 256
+            c.append(0xB8); u32(0xFF20_E060) // mov eax, 0xFF20E060
+            c += [0xFC, 0xF3, 0xAB] // cld; rep stosd
+            c += [0x8B, 0x3D]; u32(vaDev) // restore edi = [vaDev]
+
+            // tex->UnlockRect(ebx, 0) -> slot 20
+            pushI(0); c.append(0x53); c += [0x8B, 0x03]; callEaxSlot(20)
+
+            // Clear(edi, 0, 0, 1, 0xFF103060, 1.0f, 0) -> slot 43
+            pushI(0); pushI(0x3F80_0000); pushI(0xFF10_3060); pushI(1); pushI(0); pushI(0); c.append(0x57)
+            c += [0x8B, 0x07]; callEaxSlot(43)
+
+            // BeginScene(edi) -> slot 41
+            c.append(0x57); c += [0x8B, 0x07]; callEaxSlot(41)
+            // SetFVF(edi, 0x144) -> slot 89
+            pushI(0x144); c.append(0x57); c += [0x8B, 0x07]; callEaxSlot(89)
+            // SetTexture(edi, 0, ebx) -> slot 65
+            c.append(0x53); pushI(0); c.append(0x57); c += [0x8B, 0x07]; callEaxSlot(65)
+            // DrawPrimitiveUP(edi, 6 /* TRIANGLEFAN */, 2, vaQuad, 28) -> slot 83
+            pushI(28); pushI(vaQuad); pushI(2); pushI(6); c.append(0x57)
+            c += [0x8B, 0x07]; callEaxSlot(83)
+            // EndScene(edi) -> slot 42
+            c.append(0x57); c += [0x8B, 0x07]; callEaxSlot(42)
+            // Present(edi, 0, 0, 0, 0) -> slot 17
+            pushI(0); pushI(0); pushI(0); pushI(0); c.append(0x57)
+            c += [0x8B, 0x07]; callEaxSlot(17)
+
+            pushI(0); callIAT("kernel32.dll!ExitProcess")
+            return c
+        }
+    }
+
+    private static func buildKiriKiriColdPluginDLL() -> Data {
+        let imports: [(String, [String])] = [
+            ("kernel32.dll", ["GetCurrentThreadId"])
+        ]
+        let v2linkOffset: UInt32 = 0x20
+        return assembleSyntheticPE32(isDLL: true, imports: imports, exports: [("V2Link", v2linkOffset)]) { layout, iat in
+            let symStrVA = layout.allocBytes(Array("void ::TVPSetXP3ArchiveExtractionFilter(tTVPXP3ArchiveExtractionFilter)".utf8) + [0])
+            let symArrVA = layout.allocBytes([
+                UInt8(symStrVA & 0xFF), UInt8((symStrVA >> 8) & 0xFF),
+                UInt8((symStrVA >> 16) & 0xFF), UInt8((symStrVA >> 24) & 0xFF)
+            ])
+            layout.addReloc(symArrVA - layout.imageBase)
+
+            var c = [UInt8]()
+            func u32(_ v: UInt32) { c += [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
+
+            // DllMain(hInst, fdwReason, lpvReserved) at offset 0x00
+            c += [0xFF, 0x15]
+            layout.addReloc(layout.textRVA + UInt32(c.count))
+            u32(iat["kernel32.dll!GetCurrentThreadId"]!)
+            c += [0xB8, 0x01, 0x00, 0x00, 0x00] // mov eax, 1 (TRUE)
+            c += [0xC2, 0x0C, 0x00] // ret 12
+            while c.count < Int(v2linkOffset) { c.append(0x90) }
+
+            // V2Link(iTVPFunctionExporter *exporter) at offset 0x20
+            c += [0x55, 0x89, 0xE5, 0x83, 0xEC, 0x04] // push ebp; mov ebp, esp; sub esp, 4
+            c += [0x8D, 0x45, 0xFC]                   // lea eax, [ebp-4]
+            c += [0xC7, 0x00, 0x00, 0x00, 0x00, 0x00] // mov dword ptr [eax], 0
+            c += [0x8B, 0x55, 0x08]                   // mov edx, [ebp+8] (exporter)
+            c += [0x8B, 0x0A]                         // mov ecx, [edx] (vtable)
+            c += [0x6A, 0x01]                         // push 1
+            c.append(0x50)                            // push eax (&outPtr)
+            c.append(0x68)
+            layout.addReloc(layout.textRVA + UInt32(c.count))
+            u32(symArrVA)                             // push symArrVA
+            c.append(0x52)                            // push edx (this)
+            c += [0xFF, 0x51, 0x04]                   // call [ecx+4] (QueryFunctionsByNarrowString)
+            c += [0x83, 0xC4, 0x10]                   // add esp, 16 (__cdecl cleanup)
+            c += [0x85, 0xC0]                         // test eax, eax
+            let jz1Pos = c.count; c += [0x74, 0x00]
+            c += [0x83, 0x7D, 0xFC, 0x00]             // cmp dword ptr [ebp-4], 0
+            let jz2Pos = c.count; c += [0x74, 0x00]
+            c += [0x31, 0xC0]                         // xor eax, eax (S_OK)
+            let jmpPos = c.count; c += [0xEB, 0x00]
+            let failPos = c.count
+            c.append(0xB8); u32(0x8000_4005)          // mov eax, E_FAIL
+            let donePos = c.count
+            c[jz1Pos + 1] = UInt8(failPos - (jz1Pos + 2))
+            c[jz2Pos + 1] = UInt8(failPos - (jz2Pos + 2))
+            c[jmpPos + 1] = UInt8(donePos - (jmpPos + 2))
+            c += [0x89, 0xEC, 0x5D, 0xC2, 0x04, 0x00] // mov esp, ebp; pop ebp; ret 4
+            return c
+        }
+    }
 }

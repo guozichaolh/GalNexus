@@ -227,7 +227,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         case .campE:
             return "Phase 6 · 已就绪"
         case .reserved: return "Phase 6"
-        case .tier2Win32: return "Phase 7A · 已就绪"
+        case .tier2Win32: return "Phase 7 · 已就绪"
         case .tier3Android: return "Phase 8 · GalDroidCore"
         case .unknown: return "请手动指定引擎"
         }
