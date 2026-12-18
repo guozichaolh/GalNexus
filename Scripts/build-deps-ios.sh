@@ -144,7 +144,7 @@ for eng in data["engines"]:
                 print("blink")
                 print(comp["repo"])
                 print(comp["ref"])
-    elif eid == "gal_droid_core" and eng.get("batch") in ("8A", "8B"):
+    elif eid == "gal_droid_core" and eng.get("batch") in ("8A", "8B", "8A+8B"):
         print("husk")
         print(eng.get("repo") or eng["upstream_reference"])
         print(eng["ref"])
@@ -392,7 +392,8 @@ for eng in data["engines"]:
             if comp.get("name") == "dynarmic-arm32":
                 print(f"MAIN\t{comp['repo']}\t{comp['ref']}")
                 for sub in comp.get("submodules", []):
-                    sub_path = sub.get("path") or f"externals/{sub['name']}"
+                    sname = "fmt" if sub["name"] == "fmt_dynarmic" else sub["name"]
+                    sub_path = sub.get("path") or f"externals/{sname}"
                     print(f"SUB\t{sub_path}\t{sub['repo']}\t{sub['ref']}")
                 sys.exit(0)
 raise SystemExit("dynarmic-arm32 entry missing from manifest")

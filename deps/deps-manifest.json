@@ -829,6 +829,7 @@
             },
             {
               "name": "fmt_dynarmic",
+              "path": "externals/fmt",
               "repo": "https://github.com/fmtlib/fmt.git",
               "ref": "7b273fbb541c7c9058800bc613f4291274b2d26e",
               "license": "MIT"
