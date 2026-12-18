@@ -193,6 +193,7 @@ PY
   rm -f "${tmp_tar}"
 }
 
+# Phase 8B build rev: 1
 fetch_angle_ios() {
   local angle_root="${WORK_DIR}/src/angle-ios"
   if [[ -d "${angle_root}/libEGL.xcframework" && -d "${angle_root}/libGLESv2.xcframework" && -f "${angle_root}/include/EGL/egl.h" ]]; then
@@ -337,6 +338,94 @@ print(inc)
   test -f "${mvk_root}/include/vulkan/vulkan.h"
 }
 
+fetch_boost_headers() {
+  local boost_root="${WORK_DIR}/src/boost_headers"
+  if [[ -f "${boost_root}/boost/version.hpp" && -d "${boost_root}/boost/icl" ]]; then
+    echo "==> Using existing Boost headers"
+    return
+  fi
+  local info
+  info="$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in data["shared_dependencies"]:
+    if item["name"] == "boost_headers":
+        print(item["repo"])
+        print(item["sha256"])
+        sys.exit(0)
+raise SystemExit("boost_headers entry missing from manifest")
+PY
+)"
+  local url expected_sha
+  url="$(echo "${info}" | sed -n '1p')"
+  expected_sha="$(echo "${info}" | sed -n '2p')"
+  local tmp_tar="${WORK_DIR}/boost-1.87.0-b2-nodocs.tar.xz"
+  if [[ ! -f "${tmp_tar}" ]]; then
+    echo "==> Fetching Boost headers (${url})"
+    retry_cmd curl -fsSL -L -C - "${url}" -o "${tmp_tar}"
+  else
+    echo "==> Using staged Boost archive ${tmp_tar}"
+  fi
+  local actual_sha
+  actual_sha="$(shasum -a 256 "${tmp_tar}" | awk '{print $1}')"
+  if [[ "${actual_sha}" != "${expected_sha}" ]]; then
+    echo "ERROR: Boost headers SHA256 mismatch (expected ${expected_sha}, got ${actual_sha})" >&2
+    rm -f "${tmp_tar}"
+    exit 1
+  fi
+  rm -rf "${boost_root}"
+  mkdir -p "${boost_root}"
+  tar -xJf "${tmp_tar}" --strip-components=1 -C "${boost_root}" boost-1.87.0/boost
+  rm -f "${tmp_tar}"
+  test -f "${boost_root}/boost/version.hpp"
+  test -d "${boost_root}/boost/icl"
+}
+
+fetch_dynarmic() {
+  local info
+  info="$(python3 - "$MANIFEST" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for eng in data["engines"]:
+    if eng["id"] == "gal_droid_core":
+        for comp in eng.get("companion_repos", []):
+            if comp.get("name") == "dynarmic-arm32":
+                print(f"MAIN\t{comp['repo']}\t{comp['ref']}")
+                for sub in comp.get("submodules", []):
+                    sub_path = sub.get("path") or f"externals/{sub['name']}"
+                    print(f"SUB\t{sub_path}\t{sub['repo']}\t{sub['ref']}")
+                sys.exit(0)
+raise SystemExit("dynarmic-arm32 entry missing from manifest")
+PY
+)"
+  local main_line main_repo main_ref
+  main_line="$(echo "${info}" | head -n 1)"
+  main_repo="$(echo "${main_line}" | cut -f2)"
+  main_ref="$(echo "${main_line}" | cut -f3)"
+  clone_dep "dynarmic" "${main_repo}" "${main_ref}"
+
+  local dyn_dir="${WORK_DIR}/src/dynarmic"
+  while IFS=$'\t' read -r kind sub_path sub_repo sub_ref; do
+    [[ "${kind}" == "SUB" ]] || continue
+    local sub_dest="${dyn_dir}/${sub_path}"
+    if [[ -d "${sub_dest}/.git" || -f "${sub_dest}/CMakeLists.txt" ]]; then
+      echo "==> Using existing dynarmic submodule ${sub_path}"
+      continue
+    fi
+    echo "==> Fetching dynarmic submodule ${sub_path} (${sub_repo} @ ${sub_ref})"
+    rm -rf "${sub_dest}"
+    git init -q "${sub_dest}"
+    git -C "${sub_dest}" remote add origin "${sub_repo}"
+    if ! retry_cmd git -C "${sub_dest}" fetch --depth 1 origin "${sub_ref}" 2>/dev/null; then
+      rm -rf "${sub_dest}"
+      retry_cmd git clone -q "${sub_repo}" "${sub_dest}"
+      git -C "${sub_dest}" checkout -q "${sub_ref}"
+    else
+      git -C "${sub_dest}" checkout -q FETCH_HEAD
+    fi
+  done <<< "${info}"
+}
+
 fetch_icu_data_zip() {
   local icu_in_dir="${WORK_DIR}/src/icu/icu4c/source/data/in"
   local existing_dat
@@ -442,6 +531,8 @@ init_easyrpg_submodules
 init_yuris_submodules
 fetch_angle_ios
 fetch_moltenvk_ios
+fetch_boost_headers
+fetch_dynarmic
 fetch_tarball_dep "fribidi" "configure"
 fetch_tarball_dep "pixman" "meson.options"
 fetch_tarball_dep "libffi" "configure"
@@ -467,6 +558,7 @@ python3 "${ROOT_DIR}/Scripts/patch-siglus-ios.py" "${WORK_DIR}/src/siglus_rs"
 python3 "${ROOT_DIR}/Scripts/patch-retrowin32-ios.py" "${WORK_DIR}/src/retrowin32"
 python3 "${ROOT_DIR}/Scripts/patch-blink-ios.py" "${WORK_DIR}/src/blink"
 python3 "${ROOT_DIR}/Scripts/patch-husk-ios.py" "${WORK_DIR}/src/husk"
+python3 "${ROOT_DIR}/Scripts/patch-dynarmic-ios.py" "${WORK_DIR}/src/dynarmic"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2694,8 +2786,49 @@ build_slice() {
     "${bdir}/win32_c/libgal_win32_c.a" \
     "${rust_target_dir_win32}/${rust_target}/release/libgal_core_win32.a"
 
-  # Phase 8A build rev: 1
-  # 8A: GalCoreDroid (Leviidev/Husk standalone translation-layer + MoltenVK v1.4.2 + ANGLE Metal)
+  # Phase 8B build rev: 1
+  # 8A + 8B: GalCoreDroid (Leviidev/Husk + azahar-emu/dynarmic A32->ARM64 JIT + MoltenVK v1.4.2 + ANGLE Metal)
+  echo "==> Building dynarmic (A32 -> ARM64 JIT) for ${slice_name}"
+  local boost_inc="${WORK_DIR}/src/boost_headers"
+  local dyn_src="${WORK_DIR}/src/dynarmic"
+  local dyn_bdir="${bdir}/dynarmic"
+  find "${dyn_src}" "${boost_inc}" -exec touch {} + 2>/dev/null || true
+  cmake -S "${dyn_src}" -B "${dyn_bdir}" \
+    -G Ninja \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_SYSTEM_PROCESSOR=arm64 \
+    -DCMAKE_OSX_SYSROOT="${sdk}" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    -DCMAKE_POLICY_DEFAULT_CMP0144=NEW \
+    -DCMAKE_C_VISIBILITY_PRESET=hidden \
+    -DCMAKE_CXX_VISIBILITY_PRESET=hidden \
+    -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON \
+    -DDYNARMIC_FRONTENDS=A32 \
+    -DDYNARMIC_TESTS=OFF \
+    -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON \
+    -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF \
+    -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
+    -DDYNARMIC_ENABLE_CPU_FEATURE_DETECTION=OFF \
+    -DCMAKE_C_FLAGS="-fno-common -fvisibility=hidden" \
+    -DCMAKE_CXX_FLAGS="-fno-common -fvisibility=hidden -fvisibility-inlines-hidden" \
+    -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
+    -DBOOST_ROOT="${boost_inc}" \
+    -DBoost_INCLUDE_DIR="${boost_inc}" \
+    -DBoost_NO_BOOST_CMAKE=ON
+  cmake --build "${dyn_bdir}" --target dynarmic -j "${NCPU}"
+
+  local dyn_a mcl_a fmt_a
+  dyn_a="$(find "${dyn_bdir}" -name 'libdynarmic.a' -print -quit)"
+  mcl_a="$(find "${dyn_bdir}" -name 'libmcl.a' -print -quit)"
+  fmt_a="$(find "${dyn_bdir}" -name 'libfmt*.a' -print -quit)"
+  if [[ -z "${dyn_a}" || ! -f "${dyn_a}" || -z "${mcl_a}" || ! -f "${mcl_a}" || -z "${fmt_a}" || ! -f "${fmt_a}" ]]; then
+    echo "ERROR: Missing dynarmic static archives (${dyn_a}, ${mcl_a}, ${fmt_a})" >&2
+    exit 1
+  fi
+
   mkdir -p "${bdir}/droid_objs"
   local husk_tl="${WORK_DIR}/src/husk/src/translation-layer"
   local husk_tln="${WORK_DIR}/src/husk/src/translation-layer-next"
@@ -2710,6 +2843,7 @@ build_slice() {
     -fno-common
     -Wno-deprecated-declarations
     -I"${ROOT_DIR}/CoreABI/include"
+    -I"${ROOT_DIR}/Cores/GalCoreDroid"
     -I"${sysroot}/include"
     -I"${husk_tl}"
     -I"${husk_tln}"
@@ -2741,8 +2875,27 @@ build_slice() {
   "${cc_bin}" "${droid_common[@]}" -std=c99 -c "${ROOT_DIR}/Cores/GalCoreDroid/gal_core_droid.c" -o "${gal_droid_o}"
   droid_objs+=("${gal_droid_o}")
 
-  "${ar_bin}" rcs "${sysroot}/lib/libGalCoreDroid.a" "${droid_objs[@]}"
-  "${ranlib_bin}" "${sysroot}/lib/libGalCoreDroid.a"
+  local gal_dyn_bridge_o="${bdir}/droid_objs/gal_dynarmic_bridge.o"
+  "${cxx_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -DNDEBUG -std=c++20 \
+    -fvisibility=hidden -fvisibility-inlines-hidden -fno-common \
+    -I"${ROOT_DIR}/Cores/GalCoreDroid" \
+    -I"${dyn_src}/src" \
+    -I"${dyn_src}/externals/mcl/include" \
+    -I"${dyn_src}/externals/oaknut/include" \
+    -I"${dyn_src}/externals/fmt/include" \
+    -I"${dyn_src}/externals/robin-map/include" \
+    -I"${boost_inc}" \
+    -c "${ROOT_DIR}/Cores/GalCoreDroid/gal_dynarmic_bridge.cpp" \
+    -o "${gal_dyn_bridge_o}"
+  droid_objs+=("${gal_dyn_bridge_o}")
+
+  "${ar_bin}" rcs "${bdir}/droid_objs/libgal_droid_objs.a" "${droid_objs[@]}"
+  "${ranlib_bin}" "${bdir}/droid_objs/libgal_droid_objs.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreDroid.a" "${bdir}/merge_droid" \
+    "${bdir}/droid_objs/libgal_droid_objs.a" \
+    "${dyn_a}" \
+    "${mcl_a}" \
+    "${fmt_a}"
 
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"

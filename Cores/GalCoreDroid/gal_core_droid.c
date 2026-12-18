@@ -1,4 +1,5 @@
 #include "gal_core_abi.h"
+#include "gal_dynarmic_bridge.h"
 #include "gal_mmap.h"
 #include "gal_native_cores.h"
 
@@ -40,8 +41,11 @@ void tl_nwindow_resize(int w, int h);
 void tl_nwindow_reset(void);
 void tl_inq_reset(void);
 void tl_opensles_stop_all(void);
+void tl_aaudio_stop_all(void);
 typedef void (*tl_log_cb_t)(const char *line, void *ud);
 void tl_set_log_callback(tl_log_cb_t cb, void *ud);
+void tl_a32_release_memory(void);
+bool tl_a32_used_jit(void);
 
 #define GAL_DROID_MAX_DIM 2048u
 #define GAL_DROID_PCM_RING_FRAMES 65536u
@@ -308,27 +312,36 @@ static bool resolve_apk_path(const gal_game_launch_params_t *params, char *out, 
     return false;
 }
 
-static bool apk_has_arm64_lib(const char *apk_path, bool *out_unity, bool *out_godot, bool *out_any_so) {
+static bool apk_inspect_libs(const char *apk_path,
+                             bool *out_unity,
+                             bool *out_godot,
+                             bool *out_arm64_so,
+                             bool *out_arm32_so) {
     tl_zip z;
     char err[160];
     *out_unity = false;
     *out_godot = false;
-    *out_any_so = false;
+    *out_arm64_so = false;
+    *out_arm32_so = false;
     if (!tl_zip_open(&z, apk_path, err, sizeof(err))) {
         return false;
     }
     for (size_t i = 0; i < z.count; i++) {
         const char *nm = z.entries[i].name;
-        if (!nm) continue;
-        if (strncmp(nm, "lib/arm64-v8a/", 14) == 0 && ends_with_ci(nm, ".so")) {
-            *out_any_so = true;
-            if (strcmp(nm, "lib/arm64-v8a/libunity.so") == 0 ||
-                strcmp(nm, "lib/arm64-v8a/libmain.so") == 0) {
-                *out_unity = true;
-            }
-            if (strcmp(nm, "lib/arm64-v8a/libgodot_android.so") == 0) {
-                *out_godot = true;
-            }
+        if (!nm || !ends_with_ci(nm, ".so")) continue;
+        bool is64 = (strncmp(nm, "lib/arm64-v8a/", 14) == 0);
+        bool is32 = (!is64 && (strncmp(nm, "lib/armeabi-v7a/", 16) == 0 ||
+                               strncmp(nm, "lib/armeabi/", 12) == 0));
+        if (!is64 && !is32) continue;
+        if (is64) *out_arm64_so = true;
+        if (is32) *out_arm32_so = true;
+        const char *base = strrchr(nm, '/');
+        base = base ? (base + 1) : nm;
+        if (strcmp(base, "libunity.so") == 0 || strcmp(base, "libmain.so") == 0) {
+            *out_unity = true;
+        }
+        if (strcmp(base, "libgodot_android.so") == 0) {
+            *out_godot = true;
         }
     }
     tl_zip_close(&z);
@@ -570,6 +583,8 @@ static gal_result_t gal_droid_init(const gal_core_init_config_t *config, void **
     }
 
     tl_xmem_set_policy(ctx->jit_active, ctx->jit_limit_bytes);
+    gal_dynarmic_set_code_cache_limit(ctx->jit_limit_bytes);
+    gal_dynarmic_set_enabled(ctx->jit_active);
     tl_set_log_callback(droid_log_bridge, ctx);
     tl_nwindow_set_post_callback(droid_frame_capture, ctx);
     tl_egl_set_capture_cb(droid_frame_capture, ctx);
@@ -594,15 +609,22 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
     if (strcmp(params->game_root_path, "__selftest__") == 0) {
         bool egl_ok = tl_egl_init(NULL, NULL, NULL, 0);
         bool vk_ok = tl_vk_available() && (tl_vk_resolve("vkGetInstanceProcAddr") != NULL);
+        char dyn_info[128] = "";
+        bool dyn_ok = gal_dynarmic_selftest(dyn_info, sizeof(dyn_info));
+        if (!dyn_ok) {
+            snprintf(ctx->last_error, sizeof(ctx->last_error), "Dynarmic ARM32 selftest failed: %s", dyn_info);
+            return GAL_ERR_RUNTIME_FAULT;
+        }
         fill_selftest_pattern(ctx);
         ctx->mode = DROID_MODE_SELFTEST;
         ctx->loaded = true;
 
-        char summary[256];
+        char summary[320];
         snprintf(summary, sizeof(summary),
-                 "GalDroidCore selftest: ANGLE=%s MoltenVK=%s JIT=%s (%zuMB)",
+                 "GalDroidCore selftest: ANGLE=%s MoltenVK=%s %s JIT=%s (%zuMB)",
                  egl_ok ? "ready" : "unavailable",
                  vk_ok ? "ready" : "unavailable",
+                 dyn_info[0] ? dyn_info : "Dynarmic=off",
                  ctx->jit_active ? "on" : "off",
                  ctx->jit_limit_bytes >> 20);
         droid_log_msg(ctx, GAL_LOG_INFO, summary);
@@ -624,18 +646,37 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
 
     tl_ld_set_aot_dir(ctx->aot_dir);
 
-    bool has_unity = false, has_godot = false, has_arm64_so = false;
-    if (!apk_has_arm64_lib(ctx->apk_path, &has_unity, &has_godot, &has_arm64_so)) {
+    bool has_unity = false, has_godot = false, has_arm64_so = false, has_arm32_so = false;
+    if (!apk_inspect_libs(ctx->apk_path, &has_unity, &has_godot, &has_arm64_so, &has_arm32_so)) {
         gal_mmap_close(&ctx->apk_mmap);
         snprintf(ctx->last_error, sizeof(ctx->last_error), "Invalid ZIP/APK archive: %s", ctx->apk_path);
         return GAL_ERR_GAME_LOAD_FAILED;
     }
 
-    bool can_run_native64 = ctx->jit_active || aot_has_any_dylib(ctx->aot_dir);
+    bool can_run_native64 = has_arm64_so && (ctx->jit_active || aot_has_any_dylib(ctx->aot_dir));
+    bool can_run_native32 = has_arm32_so && !has_arm64_so;
+    bool can_run_native = can_run_native64 || can_run_native32;
+
+    if (can_run_native32) {
+        if (ctx->jit_active) {
+            char msg[192];
+            snprintf(msg, sizeof(msg),
+                     "ARM32 APK detected (armeabi-v7a): Dynarmic ARM32->ARM64 JIT active (%zuMB cache)",
+                     ctx->jit_limit_bytes >> 20);
+            droid_log_msg(ctx, GAL_LOG_INFO, msg);
+        } else {
+            droid_log_msg(
+                ctx,
+                GAL_LOG_INFO,
+                "ARM32 APK detected without JIT: running via Husk Pure-C ARM32 interpreter fallback (try Tier 1 unpack if available)"
+            );
+        }
+    }
+
     char pkg[160] = "io.galnexus.guest";
     husk_unity_package_name(ctx->apk_path, pkg, sizeof(pkg));
 
-    if (can_run_native64 && has_unity) {
+    if (can_run_native && has_unity) {
         tl_unity_config ucfg;
         memset(&ucfg, 0, sizeof(ucfg));
         ucfg.apk_path = ctx->apk_path;
@@ -653,7 +694,7 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
         tl_ld_reset_session();
     }
 
-    if (can_run_native64 && has_godot) {
+    if (can_run_native && has_godot) {
         tl_godot_config gcfg;
         memset(&gcfg, 0, sizeof(gcfg));
         gcfg.apk_path = ctx->apk_path;
@@ -671,7 +712,7 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
         tl_ld_reset_session();
     }
 
-    if (can_run_native64 && has_arm64_so) {
+    if (can_run_native) {
         tl_ga_config ncfg;
         memset(&ncfg, 0, sizeof(ncfg));
         ncfg.apk_path = ctx->apk_path;
@@ -882,6 +923,8 @@ static void gal_droid_notify_jit_state_changed(
     ctx->jit_active = (jit_available && jit_enabled);
     ctx->jit_limit_bytes = compute_jit_limit_bytes(cache_limit_mb);
     tl_xmem_set_policy(ctx->jit_active, ctx->jit_limit_bytes);
+    gal_dynarmic_set_code_cache_limit(ctx->jit_limit_bytes);
+    gal_dynarmic_set_enabled(ctx->jit_active);
 }
 
 static void gal_droid_set_text_hook_enabled(void *core_ctx, bool enabled) {
@@ -919,6 +962,7 @@ static void gal_droid_teardown(void *core_ctx) {
         tl_na_stop();
     }
     tl_opensles_stop_all();
+    tl_aaudio_stop_all();
     tl_sound_stop_all();
 
     tl_audio_set_tap(NULL, NULL, false);
@@ -935,6 +979,8 @@ static void gal_droid_teardown(void *core_ctx) {
         tl_dvm_drop_app();
     }
     tl_ld_reset_session();
+    tl_a32_release_memory();
+    gal_dynarmic_release();
     tl_egl_reset_session();
     tl_nwindow_reset();
     tl_xmem_release();
@@ -962,8 +1008,8 @@ static const gal_core_vtable_t k_droid_vtable = {
     .abi_version = GAL_CORE_ABI_VERSION,
     .descriptor = {
         .core_id = GAL_DROID_CORE_ID,
-        .display_name = "GalDroidCore (Husk ARM64/DEX + ANGLE/MoltenVK)",
-        .version = "0.8.0-husk-mvk",
+        .display_name = "GalDroidCore (Husk ARM64/ARM32 Dynarmic/DEX + ANGLE/MoltenVK)",
+        .version = "0.8.5-husk-mvk-dynarmic",
         .license_spdx = "GPL-2.0-or-later",
         .engine_id = GAL_ENGINE_ANDROID_NATIVE_APK,
         .supported_jit_backend = GAL_JIT_BACKEND_DROID_ARM_JIT,

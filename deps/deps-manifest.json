@@ -393,6 +393,17 @@
       "phase": 5,
       "build_system": "cmake",
       "role": "YAML parser dependency for Ruby 3.3 psych stdlib in mkxp-z"
+    },
+    {
+      "name": "boost_headers",
+      "repo": "https://github.com/boostorg/boost/releases/download/boost-1.87.0/boost-1.87.0-b2-nodocs.tar.xz",
+      "ref": "boost-1.87.0",
+      "ref_type": "tarball",
+      "sha256": "3abd7a51118a5dd74673b25e0a3f0a4ab1752d8d618f4b8cea84a603aeecc680",
+      "license": "BSL-1.0",
+      "phase": 8,
+      "build_system": "header_only",
+      "role": "Header-only Boost (icl/variant) required by dynarmic A32->ARM64 JIT"
     }
   ],
   "engines": [
@@ -768,9 +779,10 @@
       "id": "gal_droid_core",
       "camp": "Tier3-Android",
       "phase": 8,
-      "batch": "8A",
-      "status": "approved_8a",
-      "audit_status": "approved_8a",
+      "batch": "8A+8B",
+      "status": "approved_8b",
+      "audit_status": "approved_8b",
+      "version": "0.8.5-husk-mvk-dynarmic",
       "integration": "galcoreabi_xcframework",
       "core_name": "GalCoreDroid",
       "register_symbol": "gal_core_droid_register",
@@ -793,8 +805,35 @@
           "repo": "https://github.com/azahar-emu/dynarmic.git",
           "ref": "a46601580d5512d324104f985b5f0209dc980ddc",
           "commit": "a46601580d5512d324104f985b5f0209dc980ddc",
+          "tag": "6.7.0",
           "license": "0BSD",
-          "role": "phase8b_arm32_jit_planned"
+          "role": "phase8b_arm32_jit_active",
+          "submodules": [
+            {
+              "name": "mcl",
+              "repo": "https://github.com/azahar-emu/mcl.git",
+              "ref": "5fc4beaf331037649b10625736b41365defb4f50",
+              "license": "0BSD"
+            },
+            {
+              "name": "oaknut",
+              "repo": "https://github.com/merryhime/oaknut.git",
+              "ref": "94c726ce0338b054eb8cb5ea91de8fe6c19f4392",
+              "license": "MIT"
+            },
+            {
+              "name": "robin-map",
+              "repo": "https://github.com/Tessil/robin-map.git",
+              "ref": "054ec5ad67440fcd65e0497e5a27ef31f53fcc7f",
+              "license": "MIT"
+            },
+            {
+              "name": "fmt_dynarmic",
+              "repo": "https://github.com/fmtlib/fmt.git",
+              "ref": "7b273fbb541c7c9058800bc613f4291274b2d26e",
+              "license": "MIT"
+            }
+          ]
         },
         {
           "name": "twoyi",
@@ -812,7 +851,7 @@
           "audit_status": "rejected_in_rfc"
         }
       ],
-      "notes": "Phase 8A Tier 3 systemless user-space Android runtime (Husk standalone translation-layer arm64-v8a XNU pass-through + AOT dylib + zero-JIT Dalvik DEX + Bionic/NDK + ANGLE Metal + MoltenVK Metal; 8B adds dynarmic ARM32->ARM64 JIT)."
+      "notes": "Phase 8A+8B Tier 3 systemless user-space Android runtime (arm64-v8a XNU pass-through + AOT dylib + dynarmic ARM32->ARM64 JIT + husk-tl-arm32 non-JIT fallback + pure-C Dalvik DEX + Bionic/NDK + ANGLE Metal + MoltenVK Metal)."
     }
   ]
 }
