@@ -206,7 +206,9 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         self == .rpgMakerXPVXVXA ||
         self == .artemis ||
         self == .catSystem2 ||
-        self == .bgiEthornell
+        self == .bgiEthornell ||
+        self == .siglus ||
+        self == .yuris
     }
 
     public var targetPhaseLabel: String {
@@ -222,10 +224,7 @@ public enum EngineType: String, CaseIterable, Codable, Identifiable {
         case .campC, .campD:
             return "Phase 5 · 已就绪"
         case .campE:
-            switch self {
-            case .artemis, .catSystem2, .bgiEthornell: return "Phase 6A · 已就绪"
-            default: return "Phase 6B"
-            }
+            return "Phase 6 · 已就绪"
         case .reserved: return "Phase 6"
         case .tier2Win32: return "Phase 7 · GalWin32Core"
         case .tier3Android: return "Phase 8 · GalDroidCore"

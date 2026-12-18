@@ -276,6 +276,8 @@ final class CoreABITests: XCTestCase {
         XCTAssertEqual(gal_core_bgi_register(), GAL_OK)
         XCTAssertEqual(gal_core_catsystem2_register(), GAL_OK)
         XCTAssertEqual(gal_core_artemis_register(), GAL_OK)
+        XCTAssertEqual(gal_core_siglus_register(), GAL_OK)
+        XCTAssertEqual(gal_core_yuris_register(), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
@@ -298,6 +300,8 @@ final class CoreABITests: XCTestCase {
             "galnexus.ethornell",
             "galnexus.catsystem2",
             "galnexus.artemis",
+            "galnexus.siglus",
+            "galnexus.yuris",
             "galnexus.krkrsdl2"
         ]
         for coreID in sequence {
@@ -1043,5 +1047,161 @@ final class CoreABITests: XCTestCase {
             gal_core_teardown(&handle)
             XCTAssertNil(handle)
         }
+    }
+
+    func testPhase6BCoresRegistered() {
+        XCTAssertEqual(gal_core_siglus_register(), GAL_OK)
+        XCTAssertEqual(gal_core_yuris_register(), GAL_OK)
+
+        let siglusDesc = gal_core_find_descriptor("galnexus.siglus")
+        XCTAssertNotNil(siglusDesc)
+        XCTAssertEqual(siglusDesc?.pointee.engine_id, GAL_ENGINE_SIGLUS)
+        XCTAssertEqual(siglusDesc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_NONE)
+        XCTAssertEqual(siglusDesc.map { String(cString: $0.pointee.license_spdx) }, "MPL-2.0")
+
+        let yurisDesc = gal_core_find_descriptor("galnexus.yuris")
+        XCTAssertNotNil(yurisDesc)
+        XCTAssertEqual(yurisDesc?.pointee.engine_id, GAL_ENGINE_YURIS)
+        XCTAssertEqual(yurisDesc?.pointee.supported_jit_backend, GAL_JIT_BACKEND_NONE)
+        XCTAssertEqual(yurisDesc.map { String(cString: $0.pointee.license_spdx) }, "GPL-3.0-or-later")
+    }
+
+    func testPhase6BSiglusWgpuMetalCoreSelftest() throws {
+        XCTAssertEqual(gal_core_siglus_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalSiglusTest-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+            var logMessages: [String] = []
+        }
+        let box = CaptureBox()
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 384
+        cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+        cfg.log_cb = { _, _, msg, rawUD in
+            guard let rawUD, let msg else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().logMessages.append(String(cString: msg))
+        }
+        cfg.text_hook_cb = { _, text, rawUD in
+            guard let rawUD, let text else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
+        }
+
+        var handle: OpaquePointer?
+        let initRC = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                cfg.save_dir_path = cSave
+                cfg.cache_dir_path = cCache
+                return "galnexus.siglus".withCString { gal_core_init($0, &cfg, &handle) }
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+
+        let loadRC = "__selftest__".withCString { cRoot in
+            "selftest".withCString { cEntry in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cRoot
+                launch.entry_file_path = cEntry
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        let metalName = MTLCreateSystemDefaultDevice()?.name ?? "nil"
+        let lastErr = gal_core_get_last_error(handle).map { String(cString: $0) } ?? "<nil>"
+        XCTAssertEqual(loadRC, GAL_OK, "Siglus selftest failed: lastErr=\(lastErr) metal=\(metalName) logs=\(box.logMessages)")
+        XCTAssertTrue(box.hookedTexts.contains("SiglusEngine wgpu Metal Core Ready"), "Captured texts: \(box.hookedTexts)")
+
+        XCTAssertEqual(gal_core_frame_step(handle, 1.0 / 60.0), GAL_OK)
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+        XCTAssertEqual(surf.backend, GAL_SURFACE_BACKEND_SOFTWARE_BUFFER)
+        XCTAssertEqual(surf.pixel_format, GAL_PIXEL_FORMAT_RGBA8888)
+        XCTAssertEqual(surf.width, 640)
+        XCTAssertEqual(surf.height, 480)
+        XCTAssertNotNil(surf.pixel_buffer)
+
+        gal_core_teardown(&handle)
+        XCTAssertNil(handle)
+    }
+
+    func testPhase6BYurisRustCoreSelftest() throws {
+        XCTAssertEqual(gal_core_yuris_register(), GAL_OK)
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("GalYurisTest-\(UUID().uuidString)", isDirectory: true)
+        let saveDir = workDir.appendingPathComponent("saves", isDirectory: true)
+        let cacheDir = workDir.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        final class CaptureBox {
+            var hookedTexts: [String] = []
+            var logMessages: [String] = []
+        }
+        let box = CaptureBox()
+        var cfg = gal_core_init_config_t()
+        cfg.abi_version = GAL_CORE_ABI_VERSION
+        cfg.jit_available = false
+        cfg.jit_enabled = false
+        cfg.jit_code_cache_limit_mb = 32
+        cfg.texture_cache_limit_mb = 256
+        cfg.host_userdata = Unmanaged.passUnretained(box).toOpaque()
+        cfg.log_cb = { _, _, msg, rawUD in
+            guard let rawUD, let msg else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().logMessages.append(String(cString: msg))
+        }
+        cfg.text_hook_cb = { _, text, rawUD in
+            guard let rawUD, let text else { return }
+            Unmanaged<CaptureBox>.fromOpaque(rawUD).takeUnretainedValue().hookedTexts.append(String(cString: text))
+        }
+
+        var handle: OpaquePointer?
+        let initRC = saveDir.path.withCString { cSave in
+            cacheDir.path.withCString { cCache in
+                cfg.save_dir_path = cSave
+                cfg.cache_dir_path = cCache
+                return "galnexus.yuris".withCString { gal_core_init($0, &cfg, &handle) }
+            }
+        }
+        XCTAssertEqual(initRC, GAL_OK)
+        XCTAssertNotNil(handle)
+
+        let loadRC = "__selftest__".withCString { cRoot in
+            "selftest".withCString { cEntry in
+                var launch = gal_game_launch_params_t()
+                launch.game_root_path = cRoot
+                launch.entry_file_path = cEntry
+                return gal_core_load_game(handle, &launch)
+            }
+        }
+        let lastErr = gal_core_get_last_error(handle).map { String(cString: $0) } ?? "<nil>"
+        XCTAssertEqual(loadRC, GAL_OK, "YU-RIS selftest failed: lastErr=\(lastErr) logs=\(box.logMessages)")
+        XCTAssertTrue(box.hookedTexts.contains("YU-RIS Rust Core Ready"), "Captured texts: \(box.hookedTexts)")
+
+        XCTAssertEqual(gal_core_frame_step(handle, 1.0 / 60.0), GAL_OK)
+
+        var surf = gal_video_surface_t()
+        XCTAssertEqual(gal_core_get_video_surface(handle, &surf), GAL_OK)
+        XCTAssertEqual(surf.backend, GAL_SURFACE_BACKEND_SOFTWARE_BUFFER)
+        XCTAssertEqual(surf.pixel_format, GAL_PIXEL_FORMAT_RGBA8888)
+        XCTAssertEqual(surf.width, 640)
+        XCTAssertEqual(surf.height, 480)
+        XCTAssertNotNil(surf.pixel_buffer)
+
+        gal_core_teardown(&handle)
+        XCTAssertNil(handle)
     }
 }

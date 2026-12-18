@@ -229,6 +229,26 @@ final class EngineDetectorTests: XCTestCase {
         XCTAssertTrue(EngineType.catSystem2.isPlayableInCurrentBuild)
         XCTAssertTrue(EngineType.bgiEthornell.isPlayableInCurrentBuild)
 
+        let siglusAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/Scene.pck", "assets/Gameexe.dat"])
+        XCTAssertEqual(siglusAPK.engine, .siglus)
+        XCTAssertTrue(siglusAPK.isAPKHijack)
+        XCTAssertEqual(siglusAPK.apkPayloadSubpath, "assets")
+        XCTAssertTrue(EngineType.siglus.isPlayableInCurrentBuild)
+
+        let yurisAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/data.ypf", "lib/arm64-v8a/libyu_host_android.so"])
+        XCTAssertEqual(yurisAPK.engine, .yuris)
+        XCTAssertTrue(yurisAPK.isAPKHijack)
+        XCTAssertEqual(yurisAPK.apkPayloadSubpath, "assets")
+        XCTAssertTrue(EngineType.yuris.isPlayableInCurrentBuild)
+
+        let bgiAPK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/BGI.gdb"])
+        XCTAssertEqual(bgiAPK.engine, .bgiEthornell)
+        XCTAssertTrue(bgiAPK.isAPKHijack)
+
+        let cs2APK = EngineDetector.detectArchiveEntries(["AndroidManifest.xml", "assets/scene.int", "assets/flow.fes"])
+        XCTAssertEqual(cs2APK.engine, .catSystem2)
+        XCTAssertTrue(cs2APK.isAPKHijack)
+
         XCTAssertTrue(EngineType.rpgMaker2k2k3.isPlayableInCurrentBuild)
         XCTAssertTrue(EngineType.realLive.isPlayableInCurrentBuild)
 

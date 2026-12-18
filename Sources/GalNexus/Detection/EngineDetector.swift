@@ -316,6 +316,58 @@ public enum EngineDetector {
                 apkPayloadSubpath: "assets"
             )
         }
+        if lowerPaths.contains(where: {
+            $0.contains("libsiglus") ||
+            ($0.hasPrefix("assets/") && ($0.hasSuffix("scene.pck") || $0.hasSuffix("gameexe.dat")))
+        }) {
+            return EngineDetectionResult(
+                engine: .siglus,
+                confidence: 0.97,
+                evidence: ["Tier 1 APK 劫持：检测到 SiglusEngine Scene.pck / Gameexe.dat 或 libsiglus.so"],
+                variantHint: "APK 套壳劫持 (SiglusEngine wgpu Metal)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
+        if lowerPaths.contains(where: {
+            $0.contains("libyuris") ||
+            $0.contains("libyu_host") ||
+            ($0.hasPrefix("assets/") && ($0.hasSuffix(".ypf") || $0.hasSuffix(".ybn")))
+        }) {
+            return EngineDetectionResult(
+                engine: .yuris,
+                confidence: 0.96,
+                evidence: ["Tier 1 APK 劫持：检测到 YU-RIS .ypf / .ybn 或 libyuris.so"],
+                variantHint: "APK 套壳劫持 (YU-RIS yuris-kernel)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
+        if lowerPaths.contains(where: {
+            $0.contains("libopenbgi") ||
+            ($0.hasPrefix("assets/") && ($0.hasSuffix("bgi.gdb") || $0.hasSuffix("ipl._bp")))
+        }) {
+            return EngineDetectionResult(
+                engine: .bgiEthornell,
+                confidence: 0.96,
+                evidence: ["Tier 1 APK 劫持：检测到 BGI / Ethornell BGI.gdb / ipl._bp 或 libopenbgi.so"],
+                variantHint: "APK 套壳劫持 (OpenBGI)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
+        if lowerPaths.contains(where: { $0.contains("libcatsystem2") }) ||
+           (lowerPaths.contains(where: { $0.hasPrefix("assets/") && $0.hasSuffix(".int") }) &&
+            lowerPaths.contains(where: { $0.hasPrefix("assets/") && ($0.hasSuffix(".cst") || $0.hasSuffix(".fes") || $0.hasSuffix("startup.xml")) })) {
+            return EngineDetectionResult(
+                engine: .catSystem2,
+                confidence: 0.96,
+                evidence: ["Tier 1 APK 劫持：检测到 CatSystem2 .int + .cst/.fes 或 libcatsystem2.so"],
+                variantHint: "APK 套壳劫持 (CatSystem2)",
+                isAPKHijack: true,
+                apkPayloadSubpath: "assets"
+            )
+        }
 
         // Tier 3: True Android-Exclusive Apps/Games (Phase 8 GalDroidCore)
         if lowerPaths.contains(where: { $0.contains("libunity.so") || $0.contains("libil2cpp.so") }) {
