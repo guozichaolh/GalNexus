@@ -714,48 +714,43 @@
       "id": "gal_win32_core",
       "camp": "Tier2-Win32",
       "phase": 7,
-      "status": "planned_not_fetched_until_phase_1_to_6_green",
-      "integration": "systemless_jit_win32_hle_xcframework",
-      "upstream_reference": "https://github.com/ptitSeb/box64.git",
-      "ref": "v0.4.4",
-      "commit": "f9d704df57af",
-      "license": "MIT",
+      "batch": "7A",
+      "status": "approved_7a",
+      "integration": "galcoreabi_xcframework",
+      "core_name": "GalCoreWin32",
+      "register_symbol": "gal_core_win32_register",
+      "repo": "https://github.com/evmar/retrowin32.git",
+      "upstream_reference": "https://github.com/evmar/retrowin32.git",
+      "ref": "7c9243072755da54054bcaa9e1351371af638ded",
+      "commit": "7c9243072755da54054bcaa9e1351371af638ded",
+      "license": "Apache-2.0",
+      "audit_status": "approved_7a",
       "companion_repos": [
-        {
-          "name": "box86",
-          "repo": "https://github.com/ptitSeb/box86.git",
-          "ref": "v0.3.8",
-          "commit": "bb716a2a6576",
-          "license": "MIT"
-        },
         {
           "name": "blink",
           "repo": "https://github.com/jart/blink.git",
-          "ref": "1.1.0",
-          "commit": "6a207578f0bf",
-          "license": "ISC"
+          "ref": "3d3a07397852136ed24ca39e2b88838f7a2ca979",
+          "commit": "3d3a07397852136ed24ca39e2b88838f7a2ca979",
+          "tag": "1.1.0",
+          "license": "ISC",
+          "role": "phase7b_jit_backend"
         },
         {
-          "name": "FEX-reference",
-          "repo": "https://github.com/FEX-Emu/FEX.git",
-          "ref": "FEX-2612.1",
-          "commit": "5c82a4d3ccfd",
-          "license": "MIT"
+          "name": "box64",
+          "repo": "https://github.com/ptitSeb/box64.git",
+          "ref": "v0.4.4",
+          "license": "MIT",
+          "audit_status": "rejected_in_rfc"
         },
         {
-          "name": "wine-hle-spec",
-          "repo": "https://github.com/wine-mirror/wine.git",
-          "ref": "ebef8a7e271b",
-          "license": "LGPL-2.1-or-later"
-        },
-        {
-          "name": "qemu-tcg-isolated-fallback",
-          "repo": "https://github.com/qemu/qemu.git",
-          "ref": "master",
-          "license": "GPL-2.0-only"
+          "name": "unicorn",
+          "repo": "https://github.com/unicorn-engine/unicorn.git",
+          "ref": "2.1.4",
+          "license": "GPL-2.0-only",
+          "audit_status": "rejected_in_rfc"
         }
       ],
-      "notes": "ECR-01 Tier 2 systemless x86/x86_64->ARM64 JIT + Win32 HLE (also executes closed-source KiriKiri DLLs); strictly deferred until Phases 1-6 are green"
+      "notes": "Phase 7A Tier 2 systemless Win32 HLE (retrowin32 x86-32 + Locale Emulator CP932/936/950 + Clean mmap + Virtual Registry/INI + GDI/TextHook + MCI->FFmpeg); Phase 7B adds Blink ARM64 JIT backend."
     },
     {
       "id": "gal_droid_core",

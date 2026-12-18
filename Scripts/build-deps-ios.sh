@@ -126,6 +126,10 @@ for eng in data["engines"]:
         print("yuris_kernel")
         print(eng["repo"])
         print(eng["ref"])
+    elif eid == "gal_win32_core" and eng.get("batch") == "7A":
+        print("retrowin32")
+        print(eng.get("repo") or eng["upstream_reference"])
+        print(eng["ref"])
 PY
 }
 
@@ -337,6 +341,7 @@ python3 "${ROOT_DIR}/Scripts/patch-xsystem4-ios.py" "${WORK_DIR}/src/xsystem4" "
 python3 "${ROOT_DIR}/Scripts/patch-mkxpz-ios.py" "${WORK_DIR}/src/mkxp_z"
 python3 "${ROOT_DIR}/Scripts/patch-artemis-ios.py" "${WORK_DIR}/src/artemis_compat"
 python3 "${ROOT_DIR}/Scripts/patch-siglus-ios.py" "${WORK_DIR}/src/siglus_rs"
+python3 "${ROOT_DIR}/Scripts/patch-retrowin32-ios.py" "${WORK_DIR}/src/retrowin32"
 
 find_build_python312() {
   for cand in "$(command -v python3.12 2>/dev/null || true)" "$(command -v python3 2>/dev/null || true)"; do
@@ -2496,6 +2501,35 @@ build_slice() {
     "${bdir}/yuris_c/libgal_yuris_c.a" \
     "${rust_target_dir_yuris}/${rust_target}/release/libyu_host_ios.a"
 
+  # Phase 7A build rev: 1
+  # 7A.1: GalWin32Core (evmar/retrowin32 x86-32 HLE + Locale Emulator + Clean mmap + FFmpeg MCI)
+  local rust_target_dir_win32="${bdir}/rust-target-win32"
+  env \
+    -u MACOSX_DEPLOYMENT_TARGET \
+    "SDKROOT=${sdk_path}" \
+    "${dep_target_var}=16.0" \
+    "${cc_env_var}=${cc_bin}" \
+    "${cxx_env_var}=${cxx_bin}" \
+    "${rust_ar_env}=${ar_bin}" \
+    "${rust_cflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "${rust_cxxflags_env}=-arch arm64 -isysroot ${sdk_path} ${min_flag} -fvisibility=hidden" \
+    "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=${sdk_path}" \
+    cargo build --release --manifest-path "${ROOT_DIR}/Cores/GalCoreWin32/Cargo.toml" \
+      --target "${rust_target}" --target-dir "${rust_target_dir_win32}"
+
+  mkdir -p "${bdir}/win32_c"
+  "${cc_bin}" -arch arm64 -isysroot "${sdk_path}" ${min_flag} -O2 -std=c99 \
+    -fvisibility=hidden -fno-common \
+    -I"${ROOT_DIR}/CoreABI/include" \
+    -I"${sysroot}/include" \
+    -I"${sysroot}/include/freetype2" \
+    -c "${ROOT_DIR}/Cores/GalCoreWin32/gal_core_win32.c" -o "${bdir}/win32_c/gal_core_win32.o"
+  "${ar_bin}" rcs "${bdir}/win32_c/libgal_win32_c.a" "${bdir}/win32_c/gal_core_win32.o"
+  "${ranlib_bin}" "${bdir}/win32_c/libgal_win32_c.a"
+  merge_static_archives "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/merge_win32" \
+    "${bdir}/win32_c/libgal_win32_c.a" \
+    "${rust_target_dir_win32}/${rust_target}/release/libgal_core_win32.a"
+
   echo "==> Localizing internal C++ / Rust symbols for native cores (${slice_name})"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreONS.a" "${bdir}/loc_ons" "_gal_core_ons_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreVNDS.a" "${bdir}/loc_vnds" "_gal_core_vnds_register"
@@ -2512,6 +2546,7 @@ build_slice() {
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/loc_artemis" "_gal_core_artemis_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/loc_siglus" "_gal_core_siglus_register"
   localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/loc_yuris" "_gal_core_yuris_register"
+  localize_core_archive "${sdk}" "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/loc_win32" "_gal_core_win32_register"
 
   echo "==> Auditing exported symbols (${slice_name})"
   check_exported_symbols "${sysroot}/lib/libGalCoreABI.a" "${bdir}/nm_abi.txt" "require_any" "_gal_"
@@ -2530,6 +2565,7 @@ build_slice() {
   check_exported_symbols "${sysroot}/lib/libGalCoreArtemis.a" "${bdir}/nm_artemis.txt" "require_any" "_gal_core_artemis_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreSiglus.a" "${bdir}/nm_siglus.txt" "require_any" "_gal_core_siglus_register"
   check_exported_symbols "${sysroot}/lib/libGalCoreYuris.a" "${bdir}/nm_yuris.txt" "require_any" "_gal_core_yuris_register"
+  check_exported_symbols "${sysroot}/lib/libGalCoreWin32.a" "${bdir}/nm_win32.txt" "require_any" "_gal_core_win32_register"
 }
 
 build_host_icu_once
@@ -2634,6 +2670,11 @@ xcodebuild -create-xcframework \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreYuris.a" \
   -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreYuris.a" \
   -output "${XCF_DIR}/GalCoreYuris.xcframework"
+
+xcodebuild -create-xcframework \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64/lib/libGalCoreWin32.a" \
+  -library "${PREBUILT_DIR}/sysroot/ios-arm64-simulator/lib/libGalCoreWin32.a" \
+  -output "${XCF_DIR}/GalCoreWin32.xcframework"
 
 echo "==> Copying ANGLE Metal XCFrameworks (libEGL.xcframework & libGLESv2.xcframework)"
 cp -R "${WORK_DIR}/src/angle-ios/libEGL.xcframework" "${XCF_DIR}/libEGL.xcframework"
@@ -2797,4 +2838,4 @@ PY
 echo "==> Packing prebuilt tarball"
 tar -C "${PREBUILT_DIR}" -czf "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz" xcframeworks resources
 ls -lh "${PREBUILT_DIR}/GalNexus-Deps-ios-arm64.tar.gz"
-echo "Done building Phase 5 (5A+5B + ANGLE Metal + Ruby 3.3 YJIT) iOS dependencies and cores."
+echo "Done building Phase 7A (Tier 1 + GalWin32Core) iOS dependencies and cores."

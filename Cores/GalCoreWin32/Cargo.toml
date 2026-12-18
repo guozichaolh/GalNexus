@@ -1,0 +1,24 @@
+[package]
+name = "gal_core_win32"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+name = "gal_core_win32"
+crate-type = ["staticlib"]
+
+[dependencies]
+win32 = { path = "../../.deps-work/src/retrowin32/win32", features = ["x86-emu"] }
+win32-winapi = { path = "../../.deps-work/src/retrowin32/win32/winapi" }
+encoding_rs = "0.8"
+chrono = "0.4.38"
+log = "0.4"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = false
