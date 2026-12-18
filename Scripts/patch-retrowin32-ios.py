@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 
-MARKER = "GALNEXUS_RETROWIN32_PATCHED_V2"
+MARKER = "GALNEXUS_RETROWIN32_PATCHED_V3"
 
 
 def replace_once(src: str, target: str, replacement: str, label: str) -> str:
@@ -158,6 +158,51 @@ impl BoxMem {{
 """,
         encoding="utf-8",
     )
+
+
+def patch_str16(root: Path) -> None:
+    s16_path = root / "memory" / "src" / "str16.rs"
+    src = s16_path.read_text(encoding="utf-8")
+    src = replace_once(
+        src,
+        """    pub fn to_string(&self) -> String {
+        self.0
+            .into_iter_pod::<u16>()
+            .map(|c| {
+                if c > 0xFF {
+                    // TODO
+                    panic!("unhandled non-ascii {:?}", char::from_u32(c as u32));
+                }
+                c as u8 as char
+            })
+            .collect()
+    }""",
+        """    pub fn to_string(&self) -> String {
+        let units: Vec<u16> = self.0.into_iter_pod::<u16>().collect();
+        String::from_utf16_lossy(&units)
+    }""",
+        "memory/src/str16.rs Str16::to_string",
+    )
+    src = replace_once(
+        src,
+        """    pub fn from(str: &str) -> Self {
+        String16(
+            str.chars()
+                .map(|c| {
+                    if c as u16 > 0x7f {
+                        panic!("unhandled non-ascii {:?}", c);
+                    }
+                    c as u16
+                })
+                .collect(),
+        )
+    }""",
+        """    pub fn from(str: &str) -> Self {
+        String16(str.encode_utf16().collect())
+    }""",
+        "memory/src/str16.rs String16::from",
+    )
+    s16_path.write_text(src, encoding="utf-8")
 
 
 def patch_winapi_encoding(root: Path) -> None:
@@ -2028,6 +2073,7 @@ def main() -> int:
 
     patch_workspace_cargos(root)
     patch_boxmem(root)
+    patch_str16(root)
     patch_winapi_encoding(root)
     patch_kernel32_nls_ini(root)
     patch_advapi32(root)
