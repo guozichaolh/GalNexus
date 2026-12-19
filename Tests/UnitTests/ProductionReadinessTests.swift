@@ -207,7 +207,7 @@ final class ProductionReadinessTests: XCTestCase {
             supports_savestates: false,
             supports_text_hook: false
         )
-        vtable.init = prodCoreInit
+        vtable.`init` = prodCoreInit
         vtable.load_game = prodCoreLoadGame
         vtable.notify_jit_state_changed = prodCoreNotifyJIT
         vtable.teardown = prodCoreTeardown

@@ -37,9 +37,9 @@ public final class WiFiTransferServer: ObservableObject {
     public let inboxDirectory: URL
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "io.galnexus.wifi-transfer", qos: .utility)
-    private static let streamChunkSize = 65_536
-    private static let maxHeaderBytes = 65_536
-    private static let tempUploadPrefix = ".galupload-"
+    nonisolated private static let streamChunkSize = 65_536
+    nonisolated private static let maxHeaderBytes = 65_536
+    nonisolated private static let tempUploadPrefix = ".galupload-"
 
     public init(baseDirectory: URL? = nil) {
         let docs = baseDirectory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
