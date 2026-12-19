@@ -65,7 +65,11 @@ private let prodTestCoreID = UnsafePointer(strdup("galnexus.prod_test.jit_notify
 private let prodTestCoreName = UnsafePointer(strdup("ProdJITNotifyTestCore")!)
 private let prodTestCoreVer = UnsafePointer(strdup("1.0.0")!)
 private let prodTestCoreLic = UnsafePointer(strdup("MIT")!)
-private var persistentProdTestVTable = gal_core_vtable_t()
+private let persistentProdTestVTablePtr: UnsafeMutablePointer<gal_core_vtable_t> = {
+    let ptr = UnsafeMutablePointer<gal_core_vtable_t>.allocate(capacity: 1)
+    ptr.initialize(to: gal_core_vtable_t())
+    return ptr
+}()
 
 final class ProductionReadinessTests: XCTestCase {
     func testBundledInfoPlistHasRequiredProductionKeys() {
@@ -203,9 +207,9 @@ final class ProductionReadinessTests: XCTestCase {
     @MainActor
     func testGalCoreBridgeActiveCoreAttachAndJITNotification() {
         prodJITNotifyCount = 0
-        persistentProdTestVTable = gal_core_vtable_t()
-        persistentProdTestVTable.abi_version = GAL_CORE_ABI_VERSION
-        persistentProdTestVTable.descriptor = gal_core_descriptor_t(
+        persistentProdTestVTablePtr.pointee = gal_core_vtable_t()
+        persistentProdTestVTablePtr.pointee.abi_version = GAL_CORE_ABI_VERSION
+        persistentProdTestVTablePtr.pointee.descriptor = gal_core_descriptor_t(
             core_id: prodTestCoreID,
             display_name: prodTestCoreName,
             version: prodTestCoreVer,
@@ -215,12 +219,12 @@ final class ProductionReadinessTests: XCTestCase {
             supports_savestates: false,
             supports_text_hook: false
         )
-        persistentProdTestVTable.`init` = prodCoreInit
-        persistentProdTestVTable.load_game = prodCoreLoadGame
-        persistentProdTestVTable.frame_step = prodCoreFrameStep
-        persistentProdTestVTable.notify_jit_state_changed = prodCoreNotifyJIT
-        persistentProdTestVTable.teardown = prodCoreTeardown
-        XCTAssertEqual(gal_core_register_vtable(&persistentProdTestVTable), GAL_OK)
+        persistentProdTestVTablePtr.pointee.`init` = prodCoreInit
+        persistentProdTestVTablePtr.pointee.load_game = prodCoreLoadGame
+        persistentProdTestVTablePtr.pointee.frame_step = prodCoreFrameStep
+        persistentProdTestVTablePtr.pointee.notify_jit_state_changed = prodCoreNotifyJIT
+        persistentProdTestVTablePtr.pointee.teardown = prodCoreTeardown
+        XCTAssertEqual(gal_core_register_vtable(UnsafePointer(persistentProdTestVTablePtr)), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION
@@ -228,7 +232,8 @@ final class ProductionReadinessTests: XCTestCase {
         XCTAssertEqual(gal_core_init(prodTestCoreID, &cfg, &handle), GAL_OK)
         XCTAssertNotNil(handle)
 
-        let bridge = GalCoreBridge()
+        let bridge = GalCoreBridge(autoInitialize: false)
+        XCTAssertTrue(bridge.registeredCores.contains(where: { $0.coreID == "galnexus.prod_test.jit_notify" }))
         bridge.attachActiveCore(handle, jitOverride: .preferJIT)
         XCTAssertTrue(bridge.isNativeCoreActive)
         XCTAssertEqual(bridge.currentActiveJITOverride, .preferJIT)

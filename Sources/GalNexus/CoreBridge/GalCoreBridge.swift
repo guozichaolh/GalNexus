@@ -41,9 +41,11 @@ public final class GalCoreBridge: ObservableObject {
         activeJITOverride
     }
 
-    public init() {
-        registerBuiltinNativeCores()
-        probeWAMRSandbox()
+    public init(autoInitialize: Bool = true) {
+        if autoInitialize {
+            registerBuiltinNativeCores()
+            probeWAMRSandbox()
+        }
         refreshRegisteredCores()
     }
 
