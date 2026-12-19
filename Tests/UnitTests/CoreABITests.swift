@@ -48,6 +48,7 @@ private let testCoreID = UnsafePointer(strdup("galnexus.unit_test.core")!)
 private let testCoreName = UnsafePointer(strdup("UnitTestCore")!)
 private let testCoreVer = UnsafePointer(strdup("1.0.0")!)
 private let testCoreLic = UnsafePointer(strdup("MIT")!)
+private var persistentUnitTestVTable = gal_core_vtable_t()
 
 final class CoreABITests: XCTestCase {
     func testSafeJITProbeAndMemorySnapshot() {
@@ -111,9 +112,9 @@ final class CoreABITests: XCTestCase {
     }
 
     func testCoreRegistryAndLifecycle() {
-        var vtable = gal_core_vtable_t()
-        vtable.abi_version = GAL_CORE_ABI_VERSION
-        vtable.descriptor = gal_core_descriptor_t(
+        persistentUnitTestVTable = gal_core_vtable_t()
+        persistentUnitTestVTable.abi_version = GAL_CORE_ABI_VERSION
+        persistentUnitTestVTable.descriptor = gal_core_descriptor_t(
             core_id: testCoreID,
             display_name: testCoreName,
             version: testCoreVer,
@@ -123,12 +124,12 @@ final class CoreABITests: XCTestCase {
             supports_savestates: true,
             supports_text_hook: false
         )
-        vtable.`init` = testCoreInit
-        vtable.load_game = testCoreLoadGame
-        vtable.frame_step = testCoreFrameStep
-        vtable.teardown = testCoreTeardown
+        persistentUnitTestVTable.`init` = testCoreInit
+        persistentUnitTestVTable.load_game = testCoreLoadGame
+        persistentUnitTestVTable.frame_step = testCoreFrameStep
+        persistentUnitTestVTable.teardown = testCoreTeardown
 
-        XCTAssertEqual(gal_core_register_vtable(&vtable), GAL_OK)
+        XCTAssertEqual(gal_core_register_vtable(&persistentUnitTestVTable), GAL_OK)
         XCTAssertNotNil(gal_core_find_descriptor("galnexus.unit_test.core"))
 
         var config = gal_core_init_config_t()

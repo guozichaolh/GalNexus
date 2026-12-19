@@ -33,6 +33,10 @@ private func prodCoreLoadGame(
     return GAL_OK
 }
 
+private func prodCoreFrameStep(_ ctx: UnsafeMutableRawPointer?, _ delta: Double) -> gal_result_t {
+    (ctx != nil && delta >= 0) ? GAL_OK : GAL_ERR_INVALID_ARG
+}
+
 private func prodCoreNotifyJIT(
     _ ctx: UnsafeMutableRawPointer?,
     _ jitAvailable: Bool,
@@ -61,6 +65,7 @@ private let prodTestCoreID = UnsafePointer(strdup("galnexus.prod_test.jit_notify
 private let prodTestCoreName = UnsafePointer(strdup("ProdJITNotifyTestCore")!)
 private let prodTestCoreVer = UnsafePointer(strdup("1.0.0")!)
 private let prodTestCoreLic = UnsafePointer(strdup("MIT")!)
+private var persistentProdTestVTable = gal_core_vtable_t()
 
 final class ProductionReadinessTests: XCTestCase {
     func testBundledInfoPlistHasRequiredProductionKeys() {
@@ -115,7 +120,7 @@ final class ProductionReadinessTests: XCTestCase {
 
         let server = await MainActor.run { WiFiTransferServer(baseDirectory: tempBase) }
         let library = await MainActor.run { GameLibraryStore(baseDirectory: libBase) }
-        await MainActor.run { server.start(preferredPort: 0) }
+        await MainActor.run { server.start(preferredPort: 0, loopbackOnly: true) }
         defer {
             Task { @MainActor in server.stop() }
         }
@@ -129,7 +134,10 @@ final class ProductionReadinessTests: XCTestCase {
         XCTAssertGreaterThan(port, 0, "WiFiTransferServer failed to bind ephemeral port")
 
         let baseURL = URL(string: "http://127.0.0.1:\(port)")!
-        let session = URLSession(configuration: .ephemeral)
+        let urlConfig = URLSessionConfiguration.ephemeral
+        urlConfig.timeoutIntervalForRequest = 10
+        urlConfig.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: urlConfig)
 
         // 1. Streaming raw POST /upload (300 KiB multi-chunk payload)
         var uploadPayload = Data(count: 300 * 1024)
@@ -195,9 +203,9 @@ final class ProductionReadinessTests: XCTestCase {
     @MainActor
     func testGalCoreBridgeActiveCoreAttachAndJITNotification() {
         prodJITNotifyCount = 0
-        var vtable = gal_core_vtable_t()
-        vtable.abi_version = GAL_CORE_ABI_VERSION
-        vtable.descriptor = gal_core_descriptor_t(
+        persistentProdTestVTable = gal_core_vtable_t()
+        persistentProdTestVTable.abi_version = GAL_CORE_ABI_VERSION
+        persistentProdTestVTable.descriptor = gal_core_descriptor_t(
             core_id: prodTestCoreID,
             display_name: prodTestCoreName,
             version: prodTestCoreVer,
@@ -207,11 +215,12 @@ final class ProductionReadinessTests: XCTestCase {
             supports_savestates: false,
             supports_text_hook: false
         )
-        vtable.`init` = prodCoreInit
-        vtable.load_game = prodCoreLoadGame
-        vtable.notify_jit_state_changed = prodCoreNotifyJIT
-        vtable.teardown = prodCoreTeardown
-        XCTAssertEqual(gal_core_register_vtable(&vtable), GAL_OK)
+        persistentProdTestVTable.`init` = prodCoreInit
+        persistentProdTestVTable.load_game = prodCoreLoadGame
+        persistentProdTestVTable.frame_step = prodCoreFrameStep
+        persistentProdTestVTable.notify_jit_state_changed = prodCoreNotifyJIT
+        persistentProdTestVTable.teardown = prodCoreTeardown
+        XCTAssertEqual(gal_core_register_vtable(&persistentProdTestVTable), GAL_OK)
 
         var cfg = gal_core_init_config_t()
         cfg.abi_version = GAL_CORE_ABI_VERSION

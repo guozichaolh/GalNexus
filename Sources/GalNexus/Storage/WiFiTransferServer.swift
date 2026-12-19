@@ -49,13 +49,13 @@ public final class WiFiTransferServer: ObservableObject {
         refreshInboxListing()
     }
 
-    public func start(preferredPort: UInt16 = 8080) {
+    public func start(preferredPort: UInt16 = 8080, loopbackOnly: Bool = false) {
         guard !isRunning else { return }
         try? FileManager.default.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
         if preferredPort == 0 {
-            startListener(port: nil, allowFallback: false)
+            startListener(port: nil, allowFallback: false, loopbackOnly: loopbackOnly)
         } else {
-            startListener(port: NWEndpoint.Port(rawValue: preferredPort), allowFallback: true)
+            startListener(port: NWEndpoint.Port(rawValue: preferredPort), allowFallback: true, loopbackOnly: loopbackOnly)
         }
     }
 
@@ -113,12 +113,15 @@ public final class WiFiTransferServer: ObservableObject {
         }
     }
 
-    private func startListener(port: NWEndpoint.Port?, allowFallback: Bool) {
+    private func startListener(port: NWEndpoint.Port?, allowFallback: Bool, loopbackOnly: Bool = false) {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
             let newListener: NWListener
-            if let port {
+            if loopbackOnly {
+                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port ?? .any)
+                newListener = try NWListener(using: params)
+            } else if let port {
                 newListener = try NWListener(using: params, on: port)
             } else {
                 newListener = try NWListener(using: params)
@@ -131,7 +134,7 @@ public final class WiFiTransferServer: ObservableObject {
                     switch state {
                     case .ready:
                         let portValue = newListener.port?.rawValue ?? 8080
-                        let ip = Self.currentWiFiIPv4() ?? "127.0.0.1"
+                        let ip = loopbackOnly ? "127.0.0.1" : (Self.currentWiFiIPv4() ?? "127.0.0.1")
                         self.isRunning = true
                         self.activePort = portValue
                         self.serverURLString = "http://\(ip):\(portValue)/"
@@ -140,7 +143,7 @@ public final class WiFiTransferServer: ObservableObject {
                     case .failed(let err):
                         if allowFallback && port != nil {
                             newListener.cancel()
-                            self.startListener(port: nil, allowFallback: false)
+                            self.startListener(port: nil, allowFallback: false, loopbackOnly: loopbackOnly)
                         } else {
                             self.isRunning = false
                             self.activePort = 0
@@ -167,7 +170,7 @@ public final class WiFiTransferServer: ObservableObject {
             newListener.start(queue: queue)
         } catch {
             if allowFallback && port != nil {
-                startListener(port: nil, allowFallback: false)
+                startListener(port: nil, allowFallback: false, loopbackOnly: loopbackOnly)
             } else {
                 statusMessage = "无法创建监听: \(error.localizedDescription)"
             }
@@ -645,7 +648,9 @@ public final class WiFiTransferServer: ObservableObject {
             }
             if chunk.isEmpty {
                 try? reader.close()
-                connection.cancel()
+                connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
                 return
             }
             connection.send(content: chunk, completion: .contentProcessed { err in
@@ -874,7 +879,9 @@ public final class WiFiTransferServer: ObservableObject {
 
     nonisolated private static func sendAndClose(_ conn: NWConnection, response: Data) {
         conn.send(content: response, completion: .contentProcessed { _ in
-            conn.cancel()
+            conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
         })
     }
 
