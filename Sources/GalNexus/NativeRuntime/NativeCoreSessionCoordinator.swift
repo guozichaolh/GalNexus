@@ -41,7 +41,11 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     @Published public private(set) var loadError: String?
     @Published public private(set) var toastMessage: String?
     @Published public private(set) var currentFPS: Double = 0
+    @Published public private(set) var isPaused: Bool = false
+    @Published public private(set) var redrawTick: UInt64 = 0
+    @Published public private(set) var activeViewportSize: (UInt32, UInt32) = (1280, 720)
     public var emulationSpeed: EmulationSpeedMultiplier = .x1
+    public var activeProfile: EmulatorControlProfile
 
     public let game: GameEntry
     private let library: GameLibraryStore
@@ -61,9 +65,14 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     private var hasStartedCore = false
     private var hasCleanedUp = false
     private var memPressureToken: UUID?
+    private var autoSaveTimer: Timer?
+    private var resignObserver: NSObjectProtocol?
     private var speedStepAccumulator: Double = 0
     private var fpsFrameCount: Int = 0
     private var fpsWindowStart: CFTimeInterval = 0
+    private var lastFrameRateCap: FrameRateCap = .fps60
+    private var lastAutoSaveIntervalMin: Int = 3
+    private var macroTask: Task<Void, Never>?
 
     public init(
         game: GameEntry,
@@ -79,6 +88,10 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         self.coreBridge = coreBridge
         self.encodingService = encodingService
         self.memoryManager = memoryManager
+        self.activeProfile = game.gestureProfile.emulatorProfile
+        self.emulationSpeed = game.gestureProfile.emulatorProfile.emulationSpeed
+        self.lastFrameRateCap = game.gestureProfile.emulatorProfile.frameRateCap
+        self.lastAutoSaveIntervalMin = game.gestureProfile.emulatorProfile.autoSaveIntervalMinutes
 
         callbackBox.onTextHook = { [weak coreBridge] speaker, text in
             Task { @MainActor in
@@ -187,6 +200,10 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             return
         }
 
+        let resolvedDims = activeProfile.resolvedViewportDimensions()
+        self.activeViewportSize = resolvedDims
+        let launchScale = Float(min(max(activeProfile.renderScaleFactor, 0.5), 1.5))
+
         let entryArg: String? = (game.effectiveEngine == .renpy && game.renpyForcePy2Compat == true) ? "py2" : nil
         let loadRC: gal_result_t = resolvedRoot.path.withCString { cRoot in
             let encStr = game.encodingOverride.rawValue
@@ -197,9 +214,9 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                     launch.entry_file_path = cEntry
                     launch.encoding_override = cEnc
                     launch.custom_font_path = cFont
-                    launch.viewport_width = 1280
-                    launch.viewport_height = 720
-                    launch.viewport_scale = 2.0
+                    launch.viewport_width = resolvedDims.width
+                    launch.viewport_height = resolvedDims.height
+                    launch.viewport_scale = launchScale
                     return gal_core_load_game(validHandle, &launch)
                 }
                 if let customFontPath {
@@ -233,7 +250,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         self.coreHandle = validHandle
         coreBridge.attachActiveCore(validHandle, jitOverride: game.jitOverride)
         library.markPlayed(id: game.id)
-        audioHost.start(coreHandle: validHandle)
+        audioHost.start(coreHandle: validHandle, config: activeProfile.audioConfig)
 
         memPressureToken = memoryManager.registerEvictionHandler { [weak self] level in
             if let handle = self?.currentHandle() {
@@ -241,7 +258,11 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             }
         }
 
+        registerBackgroundAutoSaveObserver()
+        configureAutoSaveTimer(intervalMinutes: activeProfile.autoSaveIntervalMinutes)
         startDisplayLoop()
+        isPaused = false
+        redrawTick &+= 1
         isStarting = false
     }
 
@@ -274,7 +295,9 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     public func handleEmulatorBindingPress(
         _ binding: EmulatorKeyBinding,
         onToggleSpeed: () -> Void = {},
-        onScreenshot: (() -> Void)? = nil
+        onScreenshot: (() -> Void)? = nil,
+        onTogglePause: (() -> Void)? = nil,
+        onSoftReset: (() -> Void)? = nil
     ) {
         if let spec = binding.virtualKeySpec {
             sendVirtualKey(isDown: true, spec: spec)
@@ -289,6 +312,14 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             (onScreenshot ?? captureScreenshot)()
         case .actionFastForwardToggle:
             onToggleSpeed()
+        case .actionPauseToggle:
+            (onTogglePause ?? togglePause)()
+        case .actionSoftReset:
+            if let onSoftReset {
+                onSoftReset()
+            } else {
+                softReset(with: activeProfile)
+            }
         default:
             if let action = binding.nativeAction {
                 sendAction(action)
@@ -324,7 +355,12 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             return (0..<maxSlots).map { SaveStateSlotInfo(slot: $0, exists: false) }
         }
         let fm = FileManager.default
-        return (0..<maxSlots).map { slot in
+        var slotIDs = Array(0..<maxSlots)
+        let autoURL = saveDir.appendingPathComponent("quicksave_slot\(EmulatorControlProfile.autoSaveSlotID).sav")
+        if fm.fileExists(atPath: autoURL.path) {
+            slotIDs.insert(EmulatorControlProfile.autoSaveSlotID, at: 0)
+        }
+        return slotIDs.map { slot in
             let fileURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
             let thumbURL = saveDir.appendingPathComponent("slot_\(slot).png")
             guard fm.fileExists(atPath: fileURL.path),
@@ -342,7 +378,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         }
     }
 
-    public func saveState(slot: Int) {
+    public func saveState(slot: Int, silent: Bool = false) {
         guard let handle = coreHandle else { return }
         if let saveDir = saveDirectoryURL {
             try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
@@ -354,12 +390,17 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                 if let png = captureCurrentFramePNGData() {
                     try? png.write(to: saveDir.appendingPathComponent("slot_\(slot).png"), options: .atomic)
                 }
-                showToast("已保存即时存档（Slot \(slot)）")
+                if !silent {
+                    let label = slot == EmulatorControlProfile.autoSaveSlotID ? "自动存档" : "Slot \(slot)"
+                    showToast("已保存即时存档（\(label)）")
+                }
                 return
             }
         }
-        sendAction(GAL_ACTION_QUICK_SAVE)
-        showToast("已触发核心快速存档")
+        if !silent {
+            sendAction(GAL_ACTION_QUICK_SAVE)
+            showToast("已触发核心快速存档")
+        }
     }
 
     public func loadState(slot: Int) {
@@ -371,7 +412,9 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                     gal_core_load_state(handle, UInt32(slot), cPath)
                 }
                 if rc == GAL_OK {
-                    showToast("已读取即时存档（Slot \(slot)）")
+                    redrawTick &+= 1
+                    let label = slot == EmulatorControlProfile.autoSaveSlotID ? "自动存档" : "Slot \(slot)"
+                    showToast("已读取即时存档（\(label)）")
                     return
                 }
             }
@@ -384,6 +427,117 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         guard let saveDir = saveDirectoryURL else { return }
         try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("quicksave_slot\(slot).sav"))
         try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("slot_\(slot).png"))
+    }
+
+    public func saveFileURL(for slot: Int) -> URL? {
+        guard let saveDir = saveDirectoryURL else { return nil }
+        let url = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    public func importSaveFile(from sourceURL: URL, to slot: Int) -> Bool {
+        guard let saveDir = saveDirectoryURL else { return false }
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+        let destURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
+        do {
+            try FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+            showToast("已导入外部存档至 Slot \(slot)")
+            return true
+        } catch {
+            showToast("导入存档失败: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    public func applyProfileChanges(_ profile: EmulatorControlProfile) {
+        activeProfile = profile
+        emulationSpeed = profile.emulationSpeed
+        audioHost.applyConfig(profile.audioConfig)
+
+        if profile.frameRateCap != lastFrameRateCap {
+            lastFrameRateCap = profile.frameRateCap
+            updateDisplayLinkFrameRate(profile.frameRateCap)
+        }
+        if profile.autoSaveIntervalMinutes != lastAutoSaveIntervalMin {
+            lastAutoSaveIntervalMin = profile.autoSaveIntervalMinutes
+            configureAutoSaveTimer(intervalMinutes: profile.autoSaveIntervalMinutes)
+        }
+    }
+
+    public func togglePause() {
+        setPaused(!isPaused)
+    }
+
+    public func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
+        isPaused = paused
+        displayLink?.isPaused = paused
+        audioHost.setPaused(paused)
+        showToast(paused ? "已暂停运行" : "已恢复运行")
+    }
+
+    public func stepSingleFrame() {
+        guard let handle = coreHandle else { return }
+        if !isPaused {
+            isPaused = true
+            displayLink?.isPaused = true
+            audioHost.setPaused(true)
+        }
+        _ = gal_core_frame_step(handle, 1.0 / 60.0)
+        redrawTick &+= 1
+    }
+
+    public func softReset(with profile: EmulatorControlProfile) {
+        guard metalLayerPtr != nil else { return }
+        activeProfile = profile
+        emulationSpeed = profile.emulationSpeed
+        if profile.autoSaveOnExit && coreHandle != nil {
+            saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
+        }
+        cleanup()
+        hasStartedCore = false
+        hasCleanedUp = false
+        isPaused = false
+        startCore()
+        showToast("已软重启原生核心（\(activeViewportSize.0)×\(activeViewportSize.1)）")
+    }
+
+    public func hotSwitchEncoding(_ option: TextEncodingOption) {
+        guard let handle = coreHandle else { return }
+        option.rawValue.withCString { cEnc in
+            gal_core_set_encoding_override(handle, cEnc)
+        }
+        library.updateGame(id: game.id) { $0.encodingOverride = option }
+        showToast("已热切换编码：\(option.displayName)")
+    }
+
+    public func purgeMemoryCache() {
+        if let handle = coreHandle {
+            gal_core_notify_memory_pressure(handle, GAL_MEM_PRESSURE_CRITICAL)
+        }
+        memoryManager.refresh()
+        showToast("已释放核心缓存（可用 \(memoryManager.availableMemoryMB) MB）")
+    }
+
+    public func executeMacro(_ macro: EmulatorMacro) {
+        macroTask?.cancel()
+        macroTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let delayNs = UInt64(max(30, macro.stepIntervalMs)) * 1_000_000
+            for step in macro.steps {
+                if Task.isCancelled { break }
+                self.handleEmulatorBindingPress(step)
+                try? await Task.sleep(nanoseconds: delayNs / 2)
+                self.handleEmulatorBindingRelease(step)
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            self.showToast("宏执行完毕：\(macro.name)")
+        }
     }
 
     private func captureCurrentFramePNGData() -> Data? {
@@ -482,7 +636,19 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
 
     public func cleanup() {
         guard !hasCleanedUp else { return }
+        if activeProfile.autoSaveOnExit && coreHandle != nil {
+            saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
+        }
         hasCleanedUp = true
+
+        macroTask?.cancel()
+        macroTask = nil
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        if let obs = resignObserver {
+            NotificationCenter.default.removeObserver(obs)
+            resignObserver = nil
+        }
 
         displayLink?.invalidate()
         displayLink = nil
@@ -507,9 +673,43 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
 
     private func startDisplayLoop() {
         let link = CADisplayLink(target: self, selector: #selector(handleFrameTick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        let cap = Float(activeProfile.frameRateCap.rawValue)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, cap), maximum: cap, preferred: cap)
         link.add(to: .main, forMode: .common)
         self.displayLink = link
+    }
+
+    private func updateDisplayLinkFrameRate(_ cap: FrameRateCap) {
+        guard let link = displayLink else { return }
+        let fps = Float(cap.rawValue)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, fps), maximum: fps, preferred: fps)
+    }
+
+    private func registerBackgroundAutoSaveObserver() {
+        guard resignObserver == nil else { return }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.activeProfile.autoSaveOnExit, self.coreHandle != nil else { return }
+                self.saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
+            }
+        }
+    }
+
+    private func configureAutoSaveTimer(intervalMinutes: Int) {
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        guard intervalMinutes > 0 else { return }
+        let secs = TimeInterval(intervalMinutes * 60)
+        autoSaveTimer = Timer.scheduledTimer(withTimeInterval: secs, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isPaused, self.coreHandle != nil else { return }
+                self.saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
+            }
+        }
     }
 
     @objc private func handleFrameTick(_ link: CADisplayLink) {

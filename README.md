@@ -1,9 +1,10 @@
-# GalNexus v1.1.0 — iOS 全能多引擎 Galgame 运行器
+# GalNexus v1.2.0 — iOS 全能多引擎 Galgame 运行器
 
 GalNexus 是一款专为 **iOS 16+**（深度优化 **4GB RAM 机型**与侧载环境）打造的高性能、核心隔离型多引擎视觉小说与轻量化兼容运行器。全项目基于 `project.yml` + `XcodeGen` 与双阶段 GitHub Actions CI 自动构建，共集成 **17 个独立原生 `.xcframework` 核心 + 阵营 A HTML5/Web 全家桶**（合计 22 个预编译 XCFramework）。
 
 ## 核心特性
-- **全新二次元视觉与图标（v1.1.0）：** 定制星夜樱花二次元少女 App 图标、内置离线樱花星空站台 Hero 横幅插画、三套可切换二次元主题（樱夜星轨 / 蔚蓝学园 / 夕暮物语）、矢量星芒与飘落樱花瓣动态质感背景。
+- **高阶模拟器工具与性能/兼容性增强（v1.2.0）：** 新增**自定义分辨率**（预设 `480p`–`1080p`、`4:3` 经典及自定义 `320–2048px` 偶数对齐防爆内存）、**渲染缩放倍率** (`0.5x–1.5x`)、**Metal 单 Pass 缩放与调色管线**（双线性平滑 / 像素点对点 / **AMD CAS 智能锐化** + 亮度/对比度/饱和度/Gamma 实时调节）、**帧率上限** (`30 / 60 / 120 FPS`) 与**静止帧智能省电**（跳过重复 GPU 提交）；升级音频引擎（主音量/静音/延迟 `5.8–23.2ms`/后台混音 + 来电/AirPods 中断自动恢复）；新增**虚拟鼠标触控板模式**、可收起**虚拟 PC 键盘**（`F1–F12`/`Ctrl`/`Shift`/`Alt` 粘滞/QWERTY）、**外部蓝牙/iPad 实体键盘桥** (`Cmd+S/L/P/K`)、**金手指与工具箱**（RPG Maker MV/MZ 快捷修改、JS 控制台、`localStorage` 在线编辑、原生编码热切换免重启、一键释放缓存、**自定义连招宏**）、**暂停/继续/单帧步进/软重启**、**退出与周期自动存档（独立自动槽）**、**存档槽导入/导出**、**系统离线词典查词与对白 TXT 导出**、**截图相册**与 **3 层嵌套压缩包自动解包**。
+- **二次元视觉与图标（v1.1.0）：** 定制星夜樱花二次元少女 App 图标、内置离线樱花星空站台 Hero 横幅插画、三套可切换二次元主题（樱夜星轨 / 蔚蓝学园 / 夕暮物语）、矢量星芒与飘落樱花瓣动态质感背景。
 - **全能模拟器控制中心（v1.1.0）：** 支持 **360° 发光模拟摇杆 / 滑指十字键**无缝切换、8 键自定义映射（ABXY / L / R / Start / Select，覆盖键盘键位与模拟器宏动作）、**Turbo 连发**（6–20 Hz）、游玩中**自由拖拽排版**（透明度/缩放/摇杆死区/预设一键切换）、**蓝牙实体手柄直连**（PS5 DualSense / Xbox / Switch Pro / MFi，含 LT 快存 / RT 变速）、**Slot 0–5 多槽位带缩略图即时存档**（原生 + Web 双打通）、**变速齿轮**（`0.5x–3.0x`）、**画面比例**（等比/铺满/4:3/16:9）、**画质滤镜**（CRT 扫描线 / LCD 掌机格 / 夜间护眼暖光）与 **FPS / 内存性能浮窗**。
 - **类 RetroArch 的纯 C99 核心隔离 (`GalCoreABI`)：** 严禁任何手写残缺玩具解释器；每个引擎均基于成熟开源核心编译（`-fvisibility=hidden` + `ld -r` 符号局部化），仅导出 1 个注册符号 `gal_core_*_register`，公共底层库统一在 `GalSharedDeps.xcframework` 中共享。
 - **JIT-First 满血优先 + 无感免 JIT 兜底 (`GalJITManager`)：** 通过 `csops` / `P_TRACED` / TXM 安全探测运行态，切回前台自动向活跃核心推送最新 JIT 状态；未挂载外部 JIT 时静默切换 AOT / 高速解释器路径，零 `MAP_JIT` 崩溃、零弹窗阻断。
@@ -23,12 +24,12 @@ GalNexus 是一款专为 **iOS 16+**（深度优化 **4GB RAM 机型**与侧载�
 | **Tier 3 · Android 轻量化核心** | `GalCoreDroid`（ARM64 零转译 + Dynarmic ARM32→ARM64 JIT + Husk 纯 C 兜底 + ANGLE Metal + MoltenVK） |
 
 ## 侧载安装与双版本说明（GitHub Releases）
-前往 [**Releases (`v1.1.0`)**](https://github.com/guozichaolh/GalNexus/releases/tag/v1.1.0) 下载未签名 `.ipa` 及 `.sha256` 校验文件：
+前往 [**Releases (`v1.2.0`)**](https://github.com/guozichaolh/GalNexus/releases/tag/v1.2.0) 下载未签名 `.ipa` 及 `.sha256` 校验文件：
 
 | 安装包 | Entitlements | 适用签名方式 |
 | --- | --- | --- |
-| `GalNexus-v1.1.0-FreeSideload-unsigned.ipa` | 标准侧载（不含 `increased-memory-limit`） | SideStore / AltStore / 免费 Apple ID / LiveContainer |
-| `GalNexus-v1.1.0-PaidHighMem-unsigned.ipa` | 启用 `com.apple.developer.kernel.increased-memory-limit` | 付费开发者证书 / TrollStore / 巨魔或企业签 |
+| `GalNexus-v1.2.0-FreeSideload-unsigned.ipa` | 标准侧载（不含 `increased-memory-limit`） | SideStore / AltStore / 免费 Apple ID / LiveContainer |
+| `GalNexus-v1.2.0-PaidHighMem-unsigned.ipa` | 启用 `com.apple.developer.kernel.increased-memory-limit` | 付费开发者证书 / TrollStore / 巨魔或企业签 |
 
 - **可选 JIT 加速：** 使用 SideStore / AltStore 侧载后，可配合 **StikDebug** 等工具附加调试器启用 JIT；启动或切回前台时 GalNexus 自动检测并在右上角徽章切换为 `⚡ JIT`。
 - **本地传包与截图：** `Info.plist` 已启用 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，可在「文件」App 内直接访问 `GalNexus/Inbox` 与 `GalNexus/Screenshots`，也可开启 App 内局域网 Wi-Fi / WebDAV 传包。

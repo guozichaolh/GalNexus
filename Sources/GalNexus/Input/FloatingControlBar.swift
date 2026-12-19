@@ -24,6 +24,18 @@ public struct FloatingControlBar: View {
     public let onCycleSpeed: (() -> Void)?
     public let onOpenEmulatorSettings: (() -> Void)?
     public let onToggleLayoutEdit: (() -> Void)?
+    public let isPaused: Bool
+    public let onTogglePause: (() -> Void)?
+    public let onStepFrame: (() -> Void)?
+    public let onSoftReset: (() -> Void)?
+    public let isTrackpadMode: Bool
+    public let onToggleTrackpad: (() -> Void)?
+    public let isVirtualKeyboardVisible: Bool
+    public let onToggleVirtualKeyboard: (() -> Void)?
+    public let onOpenToolsSheet: (() -> Void)?
+    public let hookFontSize: Double
+    public let hookOverlayOpacity: Double
+    public let onTapDialogueHook: (() -> Void)?
     public let controllerConnected: Bool
     public let onScreenshot: () -> Void
     public let onToggleTextHook: () -> Void
@@ -53,6 +65,18 @@ public struct FloatingControlBar: View {
         onCycleSpeed: (() -> Void)? = nil,
         onOpenEmulatorSettings: (() -> Void)? = nil,
         onToggleLayoutEdit: (() -> Void)? = nil,
+        isPaused: Bool = false,
+        onTogglePause: (() -> Void)? = nil,
+        onStepFrame: (() -> Void)? = nil,
+        onSoftReset: (() -> Void)? = nil,
+        isTrackpadMode: Bool = false,
+        onToggleTrackpad: (() -> Void)? = nil,
+        isVirtualKeyboardVisible: Bool = false,
+        onToggleVirtualKeyboard: (() -> Void)? = nil,
+        onOpenToolsSheet: (() -> Void)? = nil,
+        hookFontSize: Double = 15.0,
+        hookOverlayOpacity: Double = 0.88,
+        onTapDialogueHook: (() -> Void)? = nil,
         onScreenshot: @escaping () -> Void,
         onToggleTextHook: @escaping () -> Void,
         onExitGame: @escaping () -> Void
@@ -80,6 +104,18 @@ public struct FloatingControlBar: View {
         self.onCycleSpeed = onCycleSpeed
         self.onOpenEmulatorSettings = onOpenEmulatorSettings
         self.onToggleLayoutEdit = onToggleLayoutEdit
+        self.isPaused = isPaused
+        self.onTogglePause = onTogglePause
+        self.onStepFrame = onStepFrame
+        self.onSoftReset = onSoftReset
+        self.isTrackpadMode = isTrackpadMode
+        self.onToggleTrackpad = onToggleTrackpad
+        self.isVirtualKeyboardVisible = isVirtualKeyboardVisible
+        self.onToggleVirtualKeyboard = onToggleVirtualKeyboard
+        self.onOpenToolsSheet = onOpenToolsSheet
+        self.hookFontSize = hookFontSize
+        self.hookOverlayOpacity = hookOverlayOpacity
+        self.onTapDialogueHook = onTapDialogueHook
         self.onScreenshot = onScreenshot
         self.onToggleTextHook = onToggleTextHook
         self.onExitGame = onExitGame
@@ -145,8 +181,26 @@ public struct FloatingControlBar: View {
                         if let onCycleSpeed, let speedLabel {
                             hudButton(speedLabel, icon: "gauge.with.needle.fill", active: speedLabel != "1.0x", action: onCycleSpeed)
                         }
+                        if let onTogglePause {
+                            hudButton(isPaused ? "继续" : "暂停", icon: isPaused ? "play.fill" : "pause.fill", active: isPaused, action: onTogglePause)
+                        }
+                        if let onStepFrame, isPaused {
+                            hudButton("单帧", icon: "forward.frame.fill", active: false, action: onStepFrame)
+                        }
+                        if let onToggleTrackpad {
+                            hudButton("鼠标", icon: "computermouse.fill", active: isTrackpadMode, action: onToggleTrackpad)
+                        }
+                        if let onToggleVirtualKeyboard {
+                            hudButton("键盘", icon: "keyboard.fill", active: isVirtualKeyboardVisible, action: onToggleVirtualKeyboard)
+                        }
+                        if let onOpenToolsSheet {
+                            hudButton("工具箱", icon: "wrench.and.screwdriver.fill", active: false, action: onOpenToolsSheet)
+                        }
+                        if let onSoftReset {
+                            hudButton("软重启", icon: "arrow.triangle.2.circlepath", active: false, action: onSoftReset)
+                        }
                         if let onOpenEmulatorSettings {
-                            hudButton("手柄映射", icon: "gamecontroller.fill", active: false, action: onOpenEmulatorSettings)
+                            hudButton("设置", icon: "slider.horizontal.3", active: false, action: onOpenEmulatorSettings)
                         }
                         if let onToggleLayoutEdit {
                             hudButton("排版", icon: "hand.draw.fill", active: false, action: onToggleLayoutEdit)
@@ -182,14 +236,17 @@ public struct FloatingControlBar: View {
                             .foregroundColor(AnimeColors.sakuraPink)
                     }
                     Text(dialogue.text)
-                        .font(AnimeFont.subheadline)
+                        .font(.system(size: CGFloat(min(max(hookFontSize, 12.0), 26.0)), weight: .medium, design: .rounded))
                         .foregroundColor(.white)
                         .lineLimit(3)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(AnimeColors.cardSurface, in: RoundedRectangle(cornerRadius: 14))
+                .background(AnimeColors.cardSurface.opacity(min(max(hookOverlayOpacity, 0.35), 1.0)), in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(AnimeColors.starlightViolet.opacity(0.45), lineWidth: 1))
+                .onTapGesture {
+                    onTapDialogueHook?()
+                }
             }
         }
         .padding(.horizontal, 12)

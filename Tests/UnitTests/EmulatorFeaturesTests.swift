@@ -126,4 +126,117 @@ final class EmulatorFeaturesTests: XCTestCase {
         let reloaded2 = AnimeThemeManager(defaults: defaults)
         XCTAssertEqual(reloaded2.preset, .sunsetShrine)
     }
+
+    func testCustomResolutionPresetsAndJetsam2048Clamp() {
+        XCTAssertEqual(RenderResolutionPreset.r480p.dimensions(customWidth: 0, customHeight: 0).width, 854)
+        XCTAssertEqual(RenderResolutionPreset.r480p.dimensions(customWidth: 0, customHeight: 0).height, 480)
+        XCTAssertEqual(RenderResolutionPreset.r720p.dimensions(customWidth: 0, customHeight: 0).width, 1280)
+        XCTAssertEqual(RenderResolutionPreset.r1080p.dimensions(customWidth: 0, customHeight: 0).height, 1080)
+        XCTAssertEqual(RenderResolutionPreset.r800x600.dimensions(customWidth: 0, customHeight: 0).width, 800)
+
+        let over = RenderResolutionPreset.custom.dimensions(customWidth: 4096, customHeight: 3001)
+        XCTAssertEqual(over.width, 2048)
+        XCTAssertEqual(over.height, 2048)
+
+        let under = RenderResolutionPreset.custom.dimensions(customWidth: 100, customHeight: 50)
+        XCTAssertEqual(under.width, 320)
+        XCTAssertEqual(under.height, 240)
+
+        let odd = RenderResolutionPreset.custom.dimensions(customWidth: 1281, customHeight: 721)
+        XCTAssertEqual(odd.width, 1280)
+        XCTAssertEqual(odd.height, 720)
+    }
+
+    func testV110LegacyProfileMigrationToV120Defaults() throws {
+        let v110JSON = """
+        {
+          "directionalMode": "dpad",
+          "joystickDeadzone": 0.25,
+          "overlayOpacity": 0.7,
+          "overlayScale": 1.0,
+          "hapticFeedbackEnabled": true,
+          "showShoulderButtons": true,
+          "showFPSOverlay": true,
+          "turboButtons": ["btnA"],
+          "turboRateHz": 14,
+          "keyMappings": {"btnA": "enter"},
+          "leftClusterOffset": {"x": 0, "y": 0},
+          "rightClusterOffset": {"x": 0, "y": 0},
+          "aspectRatioMode": "fit",
+          "visualFilterMode": "crtScanlines",
+          "emulationSpeed": 1.5
+        }
+        """
+        let decoded = try JSONDecoder().decode(EmulatorControlProfile.self, from: Data(v110JSON.utf8))
+        XCTAssertEqual(decoded.directionalMode, .dpad)
+        XCTAssertEqual(decoded.emulationSpeed, .x1_5)
+        XCTAssertEqual(decoded.visualFilterMode, .crtScanlines)
+        XCTAssertEqual(decoded.resolutionPreset, .auto)
+        XCTAssertEqual(decoded.customResolutionWidth, 1280)
+        XCTAssertEqual(decoded.customResolutionHeight, 720)
+        XCTAssertEqual(decoded.scalingFilter, .linear)
+        XCTAssertEqual(decoded.frameRateCap, .fps60)
+        XCTAssertTrue(decoded.smartIdlePowerSaver)
+        XCTAssertEqual(decoded.touchControlMode, .directTouch)
+        XCTAssertTrue(decoded.autoSaveOnExit)
+        XCTAssertEqual(decoded.autoSaveIntervalMinutes, 3)
+        XCTAssertEqual(decoded.audioConfig.latencyPreset, .balanced)
+        XCTAssertFalse(decoded.customMacros.isEmpty)
+    }
+
+    func testColorAdjustmentAudioConfigAndMacroCodable() throws {
+        let rawColor = ColorAdjustmentConfig(brightness: 2.0, contrast: 0.1, saturation: 5.0, gamma: 0.1, sharpness: 2.0)
+        let clamped = rawColor.clamped()
+        XCTAssertEqual(clamped.brightness, 0.35, accuracy: 0.001)
+        XCTAssertEqual(clamped.contrast, 0.6, accuracy: 0.001)
+        XCTAssertEqual(clamped.saturation, 1.8, accuracy: 0.001)
+        XCTAssertEqual(clamped.gamma, 0.7, accuracy: 0.001)
+        XCTAssertEqual(clamped.sharpness, 1.0, accuracy: 0.001)
+        XCTAssertTrue(ColorAdjustmentConfig.neutral.isNeutral)
+
+        let audio = EmulatorAudioConfig(volume: 0.65, isMuted: true, latencyPreset: .low, mixWithOthers: true)
+        XCTAssertEqual(audio.effectiveGain, 0.0)
+        let decodedAudio = try JSONDecoder().decode(EmulatorAudioConfig.self, from: JSONEncoder().encode(audio))
+        XCTAssertEqual(decodedAudio, audio)
+
+        let macro = EmulatorMacro(name: "TestCombo", steps: [.keyZ, .actionScreenshot], stepIntervalMs: 120)
+        let decodedMacro = try JSONDecoder().decode(EmulatorMacro.self, from: JSONEncoder().encode(macro))
+        XCTAssertEqual(decodedMacro, macro)
+    }
+
+    func testAutoSaveSlot99RoundTripAndExtendedBindings() {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gal-autoslot-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = WebSavePersistenceStore(saveDirectory: tmp)
+        store.setLocalStorageItem(key: "progress", value: "scene_7")
+        XCTAssertTrue(store.saveSlotSnapshot(slot: EmulatorControlProfile.autoSaveSlotID))
+        let meta = store.slotMetadata(slot: EmulatorControlProfile.autoSaveSlotID)
+        XCTAssertTrue(meta.exists)
+        XCTAssertGreaterThan(meta.sizeBytes, 0)
+
+        store.setLocalStorageItem(key: "progress", value: "scene_99")
+        XCTAssertTrue(store.loadSlotSnapshot(slot: EmulatorControlProfile.autoSaveSlotID))
+        XCTAssertEqual(store.snapshotLocalStorage()["progress"], "scene_7")
+
+        XCTAssertEqual(EmulatorKeyBinding.backspace.virtualKeySpec?.sdlKeyCode, 8)
+        XCTAssertEqual(EmulatorKeyBinding.alt.virtualKeySpec?.sdlKeyCode, 0x400000E2)
+        XCTAssertEqual(EmulatorKeyBinding.home.virtualKeySpec?.sdlKeyCode, 0x4000004A)
+        XCTAssertEqual(EmulatorKeyBinding.end.virtualKeySpec?.sdlKeyCode, 0x4000004D)
+        XCTAssertTrue(EmulatorKeyBinding.actionPauseToggle.isMacroAction)
+        XCTAssertTrue(EmulatorKeyBinding.actionSoftReset.isMacroAction)
+    }
+
+    func testNestedArchiveUnwrapHelperStopsAtEngineDir() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("gal-unwrap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+
+        let nested = base.appendingPathComponent("Outer/Inner/www", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("<html></html>".utf8).write(to: nested.appendingPathComponent("index.html"))
+
+        let unwrapped = ArchiveImportService.unwrapSingleNestedDirectory(from: base, maxDepth: 3, fm: fm)
+        XCTAssertEqual(unwrapped.lastPathComponent, "Inner")
+    }
 }

@@ -13,6 +13,7 @@ public final class AppContainer: ObservableObject {
     public let artworkService: AnimeArtworkService
     public let themeManager: AnimeThemeManager
     public let controllerManager: PhysicalControllerManager
+    public let keyboardBridge: HardwareKeyboardBridge
     @Published public var pendingIncomingURL: URL?
 
     public init() {
@@ -26,6 +27,7 @@ public final class AppContainer: ObservableObject {
         self.artworkService = AnimeArtworkService()
         self.themeManager = AnimeThemeManager()
         self.controllerManager = PhysicalControllerManager()
+        self.keyboardBridge = HardwareKeyboardBridge()
     }
 
     public func handleScenePhaseChange(isActive: Bool, isBackground: Bool) {

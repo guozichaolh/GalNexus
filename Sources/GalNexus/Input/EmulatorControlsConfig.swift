@@ -102,6 +102,10 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
     case tab
     case pageUp
     case pageDown
+    case backspace
+    case alt
+    case home
+    case end
 
     // Common PC / RPG / ADV keys
     case keyZ
@@ -134,6 +138,8 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
     case actionScreenshot
     case actionFastForwardToggle
     case actionForceSkipVideo
+    case actionPauseToggle
+    case actionSoftReset
 
     public var id: String { rawValue }
 
@@ -151,6 +157,10 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
         case .tab: return "Tab"
         case .pageUp: return "PageUp（履历上翻）"
         case .pageDown: return "PageDown"
+        case .backspace: return "Backspace（退格）"
+        case .alt: return "Alt / Option"
+        case .home: return "Home"
+        case .end: return "End"
         case .keyZ: return "键盘 Z"
         case .keyX: return "键盘 X"
         case .keyC: return "键盘 C"
@@ -179,6 +189,8 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
         case .actionScreenshot: return "动作：保存截图"
         case .actionFastForwardToggle: return "动作：切换变速 (1x/2x)"
         case .actionForceSkipVideo: return "动作：强制跳过视频"
+        case .actionPauseToggle: return "动作：暂停 / 继续"
+        case .actionSoftReset: return "动作：软重启游戏"
         }
     }
 
@@ -196,6 +208,10 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
         case .tab: return "TAB"
         case .pageUp: return "PgU"
         case .pageDown: return "PgD"
+        case .backspace: return "DEL"
+        case .alt: return "ALT"
+        case .home: return "HOM"
+        case .end: return "END"
         case .keyZ: return "Z"
         case .keyX: return "X"
         case .keyC: return "C"
@@ -224,6 +240,8 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
         case .actionScreenshot: return "截图"
         case .actionFastForwardToggle: return "变速"
         case .actionForceSkipVideo: return "跳片"
+        case .actionPauseToggle: return "暂停"
+        case .actionSoftReset: return "重启"
         }
     }
 
@@ -241,6 +259,10 @@ public enum EmulatorKeyBinding: String, CaseIterable, Codable, Identifiable, Has
         case .tab: return VirtualKeySpec(label: "TAB", key: "Tab", code: "Tab", keyCode: 9, sdlKeyCode: 9)
         case .pageUp: return VirtualKeySpec(label: "PgU", key: "PageUp", code: "PageUp", keyCode: 33, sdlKeyCode: 0x4000004B)
         case .pageDown: return VirtualKeySpec(label: "PgD", key: "PageDown", code: "PageDown", keyCode: 34, sdlKeyCode: 0x4000004E)
+        case .backspace: return VirtualKeySpec(label: "DEL", key: "Backspace", code: "Backspace", keyCode: 8, sdlKeyCode: 8)
+        case .alt: return VirtualKeySpec(label: "ALT", key: "Alt", code: "AltLeft", keyCode: 18, sdlKeyCode: 0x400000E2)
+        case .home: return VirtualKeySpec(label: "HOM", key: "Home", code: "Home", keyCode: 36, sdlKeyCode: 0x4000004A)
+        case .end: return VirtualKeySpec(label: "END", key: "End", code: "End", keyCode: 35, sdlKeyCode: 0x4000004D)
         case .keyZ: return VirtualKeySpec(label: "Z", key: "z", code: "KeyZ", keyCode: 90, sdlKeyCode: 122)
         case .keyX: return VirtualKeySpec(label: "X", key: "x", code: "KeyX", keyCode: 88, sdlKeyCode: 120)
         case .keyC: return VirtualKeySpec(label: "C", key: "c", code: "KeyC", keyCode: 67, sdlKeyCode: 99)
@@ -387,6 +409,272 @@ public enum EmulationSpeedMultiplier: Double, CaseIterable, Codable, Identifiabl
     }
 }
 
+public enum RenderResolutionPreset: String, CaseIterable, Codable, Identifiable {
+    case auto
+    case r480p
+    case r540p
+    case r720p
+    case r900p
+    case r1080p
+    case r800x600
+    case r1024x768
+    case custom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "默认自动 (1280×720)"
+        case .r480p: return "480p 省电 (854×480)"
+        case .r540p: return "540p 流畅 (960×540)"
+        case .r720p: return "720p 均衡 (1280×720)"
+        case .r900p: return "900p 高清 (1600×900)"
+        case .r1080p: return "1080p 超清 (1920×1080)"
+        case .r800x600: return "4:3 经典 (800×600)"
+        case .r1024x768: return "4:3 高清 (1024×768)"
+        case .custom: return "自定义分辨率 (≤2048px)"
+        }
+    }
+
+    public static func clampDimension(_ value: Int, min minVal: Int, max maxVal: Int) -> UInt32 {
+        let clamped = Swift.min(Swift.max(value, minVal), maxVal)
+        let aligned = clamped & ~1
+        return UInt32(Swift.max(aligned, minVal))
+    }
+
+    public func dimensions(customWidth: Int, customHeight: Int) -> (width: UInt32, height: UInt32) {
+        switch self {
+        case .auto, .r720p: return (1280, 720)
+        case .r480p: return (854, 480)
+        case .r540p: return (960, 540)
+        case .r900p: return (1600, 900)
+        case .r1080p: return (1920, 1080)
+        case .r800x600: return (800, 600)
+        case .r1024x768: return (1024, 768)
+        case .custom:
+            return (
+                Self.clampDimension(customWidth, min: 320, max: 2048),
+                Self.clampDimension(customHeight, min: 240, max: 2048)
+            )
+        }
+    }
+}
+
+public enum DisplayScalingFilter: String, CaseIterable, Codable, Identifiable {
+    case linear
+    case nearest
+    case sharpCAS
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .linear: return "双线性平滑"
+        case .nearest: return "像素点对点锐利"
+        case .sharpCAS: return "Metal CAS 智能锐化"
+        }
+    }
+
+    public var shaderMode: Int32 {
+        switch self {
+        case .linear: return 0
+        case .nearest: return 1
+        case .sharpCAS: return 2
+        }
+    }
+
+    public var webRenderingCSS: String {
+        switch self {
+        case .linear: return "auto"
+        case .nearest: return "pixelated"
+        case .sharpCAS: return "-webkit-optimize-contrast"
+        }
+    }
+}
+
+public enum FrameRateCap: Int, CaseIterable, Codable, Identifiable {
+    case fps30 = 30
+    case fps60 = 60
+    case fps120 = 120
+
+    public var id: Int { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .fps30: return "30 FPS 省电"
+        case .fps60: return "60 FPS 标准"
+        case .fps120: return "120 FPS 高刷"
+        }
+    }
+}
+
+public enum TouchControlMode: String, CaseIterable, Codable, Identifiable {
+    case directTouch
+    case trackpadMouse
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .directTouch: return "直接触控"
+        case .trackpadMouse: return "虚拟鼠标触控板"
+        }
+    }
+}
+
+public struct ColorAdjustmentConfig: Codable, Hashable {
+    public var brightness: Double
+    public var contrast: Double
+    public var saturation: Double
+    public var gamma: Double
+    public var sharpness: Double
+
+    public static let neutral = ColorAdjustmentConfig()
+
+    public init(
+        brightness: Double = 0.0,
+        contrast: Double = 1.0,
+        saturation: Double = 1.0,
+        gamma: Double = 1.0,
+        sharpness: Double = 0.65
+    ) {
+        self.brightness = brightness
+        self.contrast = contrast
+        self.saturation = saturation
+        self.gamma = gamma
+        self.sharpness = sharpness
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case brightness, contrast, saturation, gamma, sharpness
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 0.0
+        self.contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1.0
+        self.saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 1.0
+        self.gamma = try c.decodeIfPresent(Double.self, forKey: .gamma) ?? 1.0
+        self.sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? 0.65
+    }
+
+    public var isNeutral: Bool {
+        abs(brightness) < 0.005 &&
+            abs(contrast - 1.0) < 0.005 &&
+            abs(saturation - 1.0) < 0.005 &&
+            abs(gamma - 1.0) < 0.005
+    }
+
+    public func clamped() -> ColorAdjustmentConfig {
+        ColorAdjustmentConfig(
+            brightness: min(max(brightness, -0.35), 0.35),
+            contrast: min(max(contrast, 0.6), 1.5),
+            saturation: min(max(saturation, 0.0), 1.8),
+            gamma: min(max(gamma, 0.7), 1.5),
+            sharpness: min(max(sharpness, 0.0), 1.0)
+        )
+    }
+}
+
+public enum AudioLatencyPreset: String, CaseIterable, Codable, Identifiable {
+    case low
+    case balanced
+    case safe
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .low: return "低延迟 (5.8ms)"
+        case .balanced: return "均衡 (11.6ms)"
+        case .safe: return "防爆音 (23.2ms)"
+        }
+    }
+
+    public var ioBufferDurationSec: TimeInterval {
+        switch self {
+        case .low: return 0.0058
+        case .balanced: return 0.0116
+        case .safe: return 0.0232
+        }
+    }
+}
+
+public struct EmulatorAudioConfig: Codable, Hashable {
+    public var volume: Double
+    public var isMuted: Bool
+    public var latencyPreset: AudioLatencyPreset
+    public var mixWithOthers: Bool
+
+    public init(
+        volume: Double = 1.0,
+        isMuted: Bool = false,
+        latencyPreset: AudioLatencyPreset = .balanced,
+        mixWithOthers: Bool = false
+    ) {
+        self.volume = volume
+        self.isMuted = isMuted
+        self.latencyPreset = latencyPreset
+        self.mixWithOthers = mixWithOthers
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case volume, isMuted, latencyPreset, mixWithOthers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.volume = min(max(try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1.0, 0.0), 1.0)
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        self.latencyPreset = try c.decodeIfPresent(AudioLatencyPreset.self, forKey: .latencyPreset) ?? .balanced
+        self.mixWithOthers = try c.decodeIfPresent(Bool.self, forKey: .mixWithOthers) ?? false
+    }
+
+    public var effectiveGain: Float {
+        isMuted ? 0.0 : Float(min(max(volume, 0.0), 1.0))
+    }
+}
+
+public struct EmulatorMacro: Codable, Hashable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var steps: [EmulatorKeyBinding]
+    public var stepIntervalMs: Int
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        steps: [EmulatorKeyBinding],
+        stepIntervalMs: Int = 80
+    ) {
+        self.id = id
+        self.name = name
+        self.steps = steps
+        self.stepIntervalMs = min(max(stepIntervalMs, 30), 500)
+    }
+
+    public static let defaultMacros: [EmulatorMacro] = [
+        EmulatorMacro(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
+            name: "快存 + 截图",
+            steps: [.actionQuickSave, .actionScreenshot],
+            stepIntervalMs: 120
+        ),
+        EmulatorMacro(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000002")!,
+            name: "连点确认 ×3",
+            steps: [.actionConfirm, .actionConfirm, .actionConfirm],
+            stepIntervalMs: 90
+        ),
+        EmulatorMacro(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000003")!,
+            name: "藏框 + 截图",
+            steps: [.actionHideUI, .actionScreenshot],
+            stepIntervalMs: 180
+        )
+    ]
+}
+
 public struct CGPointCodable: Codable, Hashable {
     public var x: Double
     public var y: Double
@@ -404,6 +692,8 @@ public struct CGPointCodable: Codable, Hashable {
 }
 
 public struct EmulatorControlProfile: Codable, Hashable {
+    public static let autoSaveSlotID: Int = 99
+
     public var directionalMode: DirectionalInputMode
     public var joystickDeadzone: Double
     public var overlayOpacity: Double
@@ -420,6 +710,24 @@ public struct EmulatorControlProfile: Codable, Hashable {
     public var visualFilterMode: DisplayVisualFilter
     public var emulationSpeed: EmulationSpeedMultiplier
 
+    // v1.2.0 extended emulator settings
+    public var resolutionPreset: RenderResolutionPreset
+    public var customResolutionWidth: Int
+    public var customResolutionHeight: Int
+    public var renderScaleFactor: Double
+    public var scalingFilter: DisplayScalingFilter
+    public var frameRateCap: FrameRateCap
+    public var smartIdlePowerSaver: Bool
+    public var touchControlMode: TouchControlMode
+    public var trackpadSensitivity: Double
+    public var colorAdjustment: ColorAdjustmentConfig
+    public var audioConfig: EmulatorAudioConfig
+    public var autoSaveOnExit: Bool
+    public var autoSaveIntervalMinutes: Int
+    public var hookFontSize: Double
+    public var hookOverlayOpacity: Double
+    public var customMacros: [EmulatorMacro]
+
     public init(
         directionalMode: DirectionalInputMode = .analogJoystick,
         joystickDeadzone: Double = 0.22,
@@ -435,7 +743,23 @@ public struct EmulatorControlProfile: Codable, Hashable {
         rightClusterOffset: CGPointCodable = .zero,
         aspectRatioMode: DisplayAspectMode = .fit,
         visualFilterMode: DisplayVisualFilter = .none,
-        emulationSpeed: EmulationSpeedMultiplier = .x1
+        emulationSpeed: EmulationSpeedMultiplier = .x1,
+        resolutionPreset: RenderResolutionPreset = .auto,
+        customResolutionWidth: Int = 1280,
+        customResolutionHeight: Int = 720,
+        renderScaleFactor: Double = 1.0,
+        scalingFilter: DisplayScalingFilter = .linear,
+        frameRateCap: FrameRateCap = .fps60,
+        smartIdlePowerSaver: Bool = true,
+        touchControlMode: TouchControlMode = .directTouch,
+        trackpadSensitivity: Double = 1.25,
+        colorAdjustment: ColorAdjustmentConfig = .neutral,
+        audioConfig: EmulatorAudioConfig = EmulatorAudioConfig(),
+        autoSaveOnExit: Bool = true,
+        autoSaveIntervalMinutes: Int = 3,
+        hookFontSize: Double = 15.0,
+        hookOverlayOpacity: Double = 0.88,
+        customMacros: [EmulatorMacro] = EmulatorMacro.defaultMacros
     ) {
         self.directionalMode = directionalMode
         self.joystickDeadzone = joystickDeadzone
@@ -452,6 +776,98 @@ public struct EmulatorControlProfile: Codable, Hashable {
         self.aspectRatioMode = aspectRatioMode
         self.visualFilterMode = visualFilterMode
         self.emulationSpeed = emulationSpeed
+        self.resolutionPreset = resolutionPreset
+        self.customResolutionWidth = Int(RenderResolutionPreset.clampDimension(customResolutionWidth, min: 320, max: 2048))
+        self.customResolutionHeight = Int(RenderResolutionPreset.clampDimension(customResolutionHeight, min: 240, max: 2048))
+        self.renderScaleFactor = min(max(renderScaleFactor, 0.5), 1.5)
+        self.scalingFilter = scalingFilter
+        self.frameRateCap = frameRateCap
+        self.smartIdlePowerSaver = smartIdlePowerSaver
+        self.touchControlMode = touchControlMode
+        self.trackpadSensitivity = min(max(trackpadSensitivity, 0.5), 3.0)
+        self.colorAdjustment = colorAdjustment.clamped()
+        self.audioConfig = audioConfig
+        self.autoSaveOnExit = autoSaveOnExit
+        self.autoSaveIntervalMinutes = max(0, autoSaveIntervalMinutes)
+        self.hookFontSize = min(max(hookFontSize, 12.0), 26.0)
+        self.hookOverlayOpacity = min(max(hookOverlayOpacity, 0.35), 1.0)
+        self.customMacros = customMacros
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case directionalMode
+        case joystickDeadzone
+        case overlayOpacity
+        case overlayScale
+        case hapticFeedbackEnabled
+        case showShoulderButtons
+        case showFPSOverlay
+        case turboButtons
+        case turboRateHz
+        case keyMappings
+        case leftClusterOffset
+        case rightClusterOffset
+        case aspectRatioMode
+        case visualFilterMode
+        case emulationSpeed
+        case resolutionPreset
+        case customResolutionWidth
+        case customResolutionHeight
+        case renderScaleFactor
+        case scalingFilter
+        case frameRateCap
+        case smartIdlePowerSaver
+        case touchControlMode
+        case trackpadSensitivity
+        case colorAdjustment
+        case audioConfig
+        case autoSaveOnExit
+        case autoSaveIntervalMinutes
+        case hookFontSize
+        case hookOverlayOpacity
+        case customMacros
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.directionalMode = try c.decodeIfPresent(DirectionalInputMode.self, forKey: .directionalMode) ?? .analogJoystick
+        self.joystickDeadzone = try c.decodeIfPresent(Double.self, forKey: .joystickDeadzone) ?? 0.22
+        self.overlayOpacity = try c.decodeIfPresent(Double.self, forKey: .overlayOpacity) ?? 0.72
+        self.overlayScale = try c.decodeIfPresent(Double.self, forKey: .overlayScale) ?? 1.0
+        self.hapticFeedbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedbackEnabled) ?? true
+        self.showShoulderButtons = try c.decodeIfPresent(Bool.self, forKey: .showShoulderButtons) ?? true
+        self.showFPSOverlay = try c.decodeIfPresent(Bool.self, forKey: .showFPSOverlay) ?? false
+        self.turboButtons = try c.decodeIfPresent(Set<GamepadControlID>.self, forKey: .turboButtons) ?? []
+        self.turboRateHz = try c.decodeIfPresent(Double.self, forKey: .turboRateHz) ?? 12.0
+        self.keyMappings = try c.decodeIfPresent([GamepadControlID: EmulatorKeyBinding].self, forKey: .keyMappings) ?? Self.defaultRPGMappings
+        self.leftClusterOffset = try c.decodeIfPresent(CGPointCodable.self, forKey: .leftClusterOffset) ?? .zero
+        self.rightClusterOffset = try c.decodeIfPresent(CGPointCodable.self, forKey: .rightClusterOffset) ?? .zero
+        self.aspectRatioMode = try c.decodeIfPresent(DisplayAspectMode.self, forKey: .aspectRatioMode) ?? .fit
+        self.visualFilterMode = try c.decodeIfPresent(DisplayVisualFilter.self, forKey: .visualFilterMode) ?? .none
+        self.emulationSpeed = try c.decodeIfPresent(EmulationSpeedMultiplier.self, forKey: .emulationSpeed) ?? .x1
+
+        self.resolutionPreset = try c.decodeIfPresent(RenderResolutionPreset.self, forKey: .resolutionPreset) ?? .auto
+        let rawW = try c.decodeIfPresent(Int.self, forKey: .customResolutionWidth) ?? 1280
+        let rawH = try c.decodeIfPresent(Int.self, forKey: .customResolutionHeight) ?? 720
+        self.customResolutionWidth = Int(RenderResolutionPreset.clampDimension(rawW, min: 320, max: 2048))
+        self.customResolutionHeight = Int(RenderResolutionPreset.clampDimension(rawH, min: 240, max: 2048))
+        self.renderScaleFactor = min(max(try c.decodeIfPresent(Double.self, forKey: .renderScaleFactor) ?? 1.0, 0.5), 1.5)
+        self.scalingFilter = try c.decodeIfPresent(DisplayScalingFilter.self, forKey: .scalingFilter) ?? .linear
+        self.frameRateCap = try c.decodeIfPresent(FrameRateCap.self, forKey: .frameRateCap) ?? .fps60
+        self.smartIdlePowerSaver = try c.decodeIfPresent(Bool.self, forKey: .smartIdlePowerSaver) ?? true
+        self.touchControlMode = try c.decodeIfPresent(TouchControlMode.self, forKey: .touchControlMode) ?? .directTouch
+        self.trackpadSensitivity = min(max(try c.decodeIfPresent(Double.self, forKey: .trackpadSensitivity) ?? 1.25, 0.5), 3.0)
+        self.colorAdjustment = (try c.decodeIfPresent(ColorAdjustmentConfig.self, forKey: .colorAdjustment) ?? .neutral).clamped()
+        self.audioConfig = try c.decodeIfPresent(EmulatorAudioConfig.self, forKey: .audioConfig) ?? EmulatorAudioConfig()
+        self.autoSaveOnExit = try c.decodeIfPresent(Bool.self, forKey: .autoSaveOnExit) ?? true
+        self.autoSaveIntervalMinutes = max(0, try c.decodeIfPresent(Int.self, forKey: .autoSaveIntervalMinutes) ?? 3)
+        self.hookFontSize = min(max(try c.decodeIfPresent(Double.self, forKey: .hookFontSize) ?? 15.0, 12.0), 26.0)
+        self.hookOverlayOpacity = min(max(try c.decodeIfPresent(Double.self, forKey: .hookOverlayOpacity) ?? 0.88, 0.35), 1.0)
+        self.customMacros = try c.decodeIfPresent([EmulatorMacro].self, forKey: .customMacros) ?? EmulatorMacro.defaultMacros
+    }
+
+    public func resolvedViewportDimensions() -> (width: UInt32, height: UInt32) {
+        resolutionPreset.dimensions(customWidth: customResolutionWidth, customHeight: customResolutionHeight)
     }
 
     public static let defaultVNMappings: [GamepadControlID: EmulatorKeyBinding] = [

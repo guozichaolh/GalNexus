@@ -79,7 +79,7 @@ final class ProductionReadinessTests: XCTestCase {
             return
         }
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, "io.galnexus.app")
-        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.1.0")
+        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.2.0")
         XCTAssertEqual(info["UIFileSharingEnabled"] as? Bool, true)
         XCTAssertEqual(info["LSSupportsOpeningDocumentsInPlace"] as? Bool, true)
         XCTAssertNotNil(info["UILaunchScreen"] as? [String: Any])

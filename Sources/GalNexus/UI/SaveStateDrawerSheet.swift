@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 public struct SaveStateSlotInfo: Identifiable {
     public let id: Int
@@ -8,6 +9,14 @@ public struct SaveStateSlotInfo: Identifiable {
     public let updatedAt: Date?
     public let fileSizeBytes: Int64
     public let thumbnail: UIImage?
+
+    public var isAutoSaveSlot: Bool {
+        slot == EmulatorControlProfile.autoSaveSlotID
+    }
+
+    public var displayBadge: String {
+        isAutoSaveSlot ? "自动存档" : "Slot \(slot)"
+    }
 
     public init(
         slot: Int,
@@ -24,6 +33,11 @@ public struct SaveStateSlotInfo: Identifiable {
     }
 }
 
+private struct ExportableSaveFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 public struct SaveStateDrawerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -32,8 +46,13 @@ public struct SaveStateDrawerSheet: View {
     public let onSaveSlot: (Int) -> Void
     public let onLoadSlot: (Int) -> Void
     public let onDeleteSlot: (Int) -> Void
+    public let onExportSlotURL: ((Int) -> URL?)?
+    public let onImportSlotURL: ((URL, Int) -> Bool)?
 
     @State private var slots: [SaveStateSlotInfo] = []
+    @State private var exportItem: ExportableSaveFile?
+    @State private var showImportPicker = false
+    @State private var importTargetSlot: Int = 0
 
     private let columns = [
         GridItem(.adaptive(minimum: 155, maximum: 240), spacing: 14)
@@ -44,13 +63,17 @@ public struct SaveStateDrawerSheet: View {
         slotsProvider: @escaping () -> [SaveStateSlotInfo],
         onSaveSlot: @escaping (Int) -> Void,
         onLoadSlot: @escaping (Int) -> Void,
-        onDeleteSlot: @escaping (Int) -> Void
+        onDeleteSlot: @escaping (Int) -> Void,
+        onExportSlotURL: ((Int) -> URL?)? = nil,
+        onImportSlotURL: ((URL, Int) -> Bool)? = nil
     ) {
         self.title = title
         self.slotsProvider = slotsProvider
         self.onSaveSlot = onSaveSlot
         self.onLoadSlot = onLoadSlot
         self.onDeleteSlot = onDeleteSlot
+        self.onExportSlotURL = onExportSlotURL
+        self.onImportSlotURL = onImportSlotURL
     }
 
     public var body: some View {
@@ -84,8 +107,11 @@ public struct SaveStateDrawerSheet: View {
                                             }
                                             .frame(maxWidth: .infinity, minHeight: 98)
                                         }
-                                        AnimePillBadge("Slot \(item.slot)", tint: item.exists ? AnimeColors.sakuraPink : AnimeColors.starlightViolet)
-                                            .padding(6)
+                                        AnimePillBadge(
+                                            item.displayBadge,
+                                            tint: item.isAutoSaveSlot ? AnimeColors.mintEmerald : (item.exists ? AnimeColors.sakuraPink : AnimeColors.starlightViolet)
+                                        )
+                                        .padding(6)
                                     }
 
                                     if let date = item.updatedAt {
@@ -101,15 +127,17 @@ public struct SaveStateDrawerSheet: View {
                                     }
 
                                     HStack(spacing: 8) {
-                                        Button("保存") {
-                                            onSaveSlot(item.slot)
-                                            refreshSlots()
+                                        if !item.isAutoSaveSlot {
+                                            Button("保存") {
+                                                onSaveSlot(item.slot)
+                                                refreshSlots()
+                                            }
+                                            .font(AnimeFont.badge)
+                                            .foregroundColor(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8)
+                                            .background(AnimeColors.sakuraPink.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
                                         }
-                                        .font(AnimeFont.badge)
-                                        .foregroundColor(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .background(AnimeColors.sakuraPink.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
 
                                         if item.exists {
                                             Button("读取") {
@@ -125,15 +153,27 @@ public struct SaveStateDrawerSheet: View {
                                     }
 
                                     if item.exists {
-                                        Button(role: .destructive) {
-                                            onDeleteSlot(item.slot)
-                                            refreshSlots()
-                                        } label: {
-                                            Label("删除此槽位", systemImage: "trash")
-                                                .font(AnimeFont.badge)
-                                                .frame(maxWidth: .infinity)
+                                        HStack(spacing: 8) {
+                                            if let onExportSlotURL, let fileURL = onExportSlotURL(item.slot) {
+                                                Button {
+                                                    exportItem = ExportableSaveFile(url: fileURL)
+                                                } label: {
+                                                    Label("导出", systemImage: "square.and.arrow.up")
+                                                        .font(AnimeFont.badge)
+                                                        .frame(maxWidth: .infinity)
+                                                }
+                                                .tint(AnimeColors.mintEmerald)
+                                            }
+                                            Button(role: .destructive) {
+                                                onDeleteSlot(item.slot)
+                                                refreshSlots()
+                                            } label: {
+                                                Label("删除", systemImage: "trash")
+                                                    .font(AnimeFont.badge)
+                                                    .frame(maxWidth: .infinity)
+                                            }
+                                            .tint(AnimeColors.amberStar)
                                         }
-                                        .tint(AnimeColors.amberStar)
                                     }
                                 }
                             }
@@ -144,6 +184,19 @@ public struct SaveStateDrawerSheet: View {
             }
             .navigationTitle(title)
             .toolbar {
+                if onImportSlotURL != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("导入槽位") {
+                            ForEach(0..<6, id: \.self) { slot in
+                                Button("导入到 Slot \(slot)") {
+                                    importTargetSlot = slot
+                                    showImportPicker = true
+                                }
+                            }
+                        }
+                        .font(AnimeFont.bodyBold)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { dismiss() }
                         .font(AnimeFont.bodyBold)
@@ -151,6 +204,20 @@ public struct SaveStateDrawerSheet: View {
             }
             .onAppear {
                 refreshSlots()
+            }
+            .sheet(item: $exportItem) { item in
+                ShareActivitySheet(activityItems: [item.url])
+            }
+            .fileImporter(
+                isPresented: $showImportPicker,
+                allowedContentTypes: [.data, .json],
+                allowsMultipleSelection: false
+            ) { result in
+                if case let .success(urls) = result, let picked = urls.first, let onImportSlotURL {
+                    if onImportSlotURL(picked, importTargetSlot) {
+                        refreshSlots()
+                    }
+                }
             }
             .preferredColorScheme(.dark)
         }

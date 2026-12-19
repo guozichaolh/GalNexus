@@ -34,6 +34,7 @@ public struct GalNexusApp: App {
                 .environmentObject(container.artworkService)
                 .environmentObject(container.themeManager)
                 .environmentObject(container.controllerManager)
+                .environmentObject(container.keyboardBridge)
                 .onOpenURL { url in
                     container.pendingIncomingURL = url
                 }

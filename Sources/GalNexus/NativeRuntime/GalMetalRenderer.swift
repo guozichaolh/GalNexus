@@ -18,8 +18,17 @@ private struct GalVertexUniforms {
     var offset: SIMD2<Float>
 }
 
-private struct GalAlphaUniforms {
+private struct GalFragmentUniforms {
     var layoutMode: Int32
+    var scalingFilter: Int32
+    var brightness: Float
+    var contrast: Float
+    var saturation: Float
+    var gamma: Float
+    var sharpness: Float
+    var texelW: Float
+    var texelH: Float
+    var _pad0: Float = 0
 }
 
 /*
@@ -165,8 +174,29 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
     private var currentTexWidth: Int = 0
     private var currentTexHeight: Int = 0
     private var currentTexFormat: MTLPixelFormat = .bgra8Unorm
-    public var alphaLayout: GalAlphaVideoLayout = .normal
-    public var aspectMode: DisplayAspectMode = .fit
+    private var hasPresentedFrame: Bool = false
+    private var needsRedraw: Bool = true
+
+    public var alphaLayout: GalAlphaVideoLayout = .normal {
+        didSet { if oldValue != alphaLayout { needsRedraw = true } }
+    }
+    public var aspectMode: DisplayAspectMode = .fit {
+        didSet { if oldValue != aspectMode { needsRedraw = true } }
+    }
+    public var scalingFilter: DisplayScalingFilter = .linear {
+        didSet { if oldValue != scalingFilter { needsRedraw = true } }
+    }
+    public var colorAdjustment: ColorAdjustmentConfig = .neutral {
+        didSet { if oldValue != colorAdjustment { needsRedraw = true } }
+    }
+    public var smartIdlePowerSaver: Bool = true {
+        didSet { if oldValue != smartIdlePowerSaver { needsRedraw = true } }
+    }
+    public var isPaused: Bool = false
+
+    public func requestRedraw() {
+        needsRedraw = true
+    }
 
     public init?(device: MTLDevice, handleProvider: @escaping () -> OpaquePointer?) {
         guard let queue = device.makeCommandQueue(),
@@ -201,10 +231,14 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
 
     public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         _ = size
+        needsRedraw = true
     }
 
     public func draw(in view: MTKView) {
-        uploadLatestFrameIfAvailable()
+        let frameUpdated = uploadLatestFrameIfAvailable()
+        if smartIdlePowerSaver && hasPresentedFrame && !frameUpdated && !needsRedraw {
+            return
+        }
 
         guard let passDesc = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
@@ -241,22 +275,39 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
                 scale.x = contentAspect / viewAspect
             }
 
+            let adj = colorAdjustment.clamped()
             var vUniform = GalVertexUniforms(scale: scale, offset: SIMD2<Float>(0, 0))
-            var fUniform = GalAlphaUniforms(layoutMode: alphaLayout.rawValue)
+            var fUniform = GalFragmentUniforms(
+                layoutMode: alphaLayout.rawValue,
+                scalingFilter: scalingFilter.shaderMode,
+                brightness: Float(adj.brightness),
+                contrast: Float(adj.contrast),
+                saturation: Float(adj.saturation),
+                gamma: Float(adj.gamma),
+                sharpness: Float(adj.sharpness),
+                texelW: 1.0 / max(1.0, Float(tex.width)),
+                texelH: 1.0 / max(1.0, Float(tex.height))
+            )
 
             encoder.setRenderPipelineState(pipelineState)
             encoder.setVertexBytes(&vUniform, length: MemoryLayout<GalVertexUniforms>.size, index: 0)
             encoder.setFragmentTexture(tex, index: 0)
-            encoder.setFragmentBytes(&fUniform, length: MemoryLayout<GalAlphaUniforms>.size, index: 0)
+            encoder.setFragmentBytes(&fUniform, length: MemoryLayout<GalFragmentUniforms>.size, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            hasPresentedFrame = true
         }
 
         encoder.endEncoding()
         cmdBuf.present(drawable)
         cmdBuf.commit()
+        needsRedraw = false
     }
 
-    private func uploadLatestFrameIfAvailable() {
+    private func uploadLatestFrameIfAvailable() -> Bool {
+        if isPaused && !needsRedraw && hasPresentedFrame {
+            return false
+        }
+
         var surface = gal_video_surface_t()
         gal_sdl_host_lock_frame()
         defer { gal_sdl_host_unlock_frame() }
@@ -272,12 +323,13 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
               surface.width > 0,
               surface.height > 0,
               let pixelPtr = surface.pixel_buffer else {
-            return
+            return false
         }
 
         let desiredFmt: MTLPixelFormat = (surface.pixel_format == GAL_PIXEL_FORMAT_RGBA8888) ? .rgba8Unorm : .bgra8Unorm
         let w = Int(surface.width)
         let h = Int(surface.height)
+        var didUpdate = false
 
         if streamTexture == nil || currentTexWidth != w || currentTexHeight != h || currentTexFormat != desiredFmt {
             let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -292,6 +344,7 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
             currentTexHeight = h
             currentTexFormat = desiredFmt
             surface.frame_dirty = true
+            didUpdate = true
         }
 
         if surface.frame_dirty, let tex = streamTexture {
@@ -301,22 +354,45 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
                 withBytes: pixelPtr,
                 bytesPerRow: Int(surface.stride_bytes)
             )
+            didUpdate = true
         }
+        return didUpdate
     }
 }
 
 public struct GalMetalViewportView: UIViewRepresentable {
     public let coreHandleProvider: () -> OpaquePointer?
     public let aspectMode: DisplayAspectMode
+    public let scalingFilter: DisplayScalingFilter
+    public let colorAdjustment: ColorAdjustmentConfig
+    public let renderScaleFactor: Double
+    public let frameRateCap: FrameRateCap
+    public let smartIdlePowerSaver: Bool
+    public let isPaused: Bool
+    public let redrawTick: UInt64
     public let onMetalLayerReady: (UnsafeMutableRawPointer?) -> Void
 
     public init(
         coreHandleProvider: @escaping () -> OpaquePointer?,
         aspectMode: DisplayAspectMode = .fit,
+        scalingFilter: DisplayScalingFilter = .linear,
+        colorAdjustment: ColorAdjustmentConfig = .neutral,
+        renderScaleFactor: Double = 1.0,
+        frameRateCap: FrameRateCap = .fps60,
+        smartIdlePowerSaver: Bool = true,
+        isPaused: Bool = false,
+        redrawTick: UInt64 = 0,
         onMetalLayerReady: @escaping (UnsafeMutableRawPointer?) -> Void = { _ in }
     ) {
         self.coreHandleProvider = coreHandleProvider
         self.aspectMode = aspectMode
+        self.scalingFilter = scalingFilter
+        self.colorAdjustment = colorAdjustment
+        self.renderScaleFactor = renderScaleFactor
+        self.frameRateCap = frameRateCap
+        self.smartIdlePowerSaver = smartIdlePowerSaver
+        self.isPaused = isPaused
+        self.redrawTick = redrawTick
         self.onMetalLayerReady = onMetalLayerReady
     }
 
@@ -331,11 +407,19 @@ public struct GalMetalViewportView: UIViewRepresentable {
         mtkView.colorPixelFormat = .bgra8Unorm
         mtkView.enableSetNeedsDisplay = false
         mtkView.isPaused = false
-        mtkView.preferredFramesPerSecond = 60
+        mtkView.preferredFramesPerSecond = frameRateCap.rawValue
+        let targetScale = Self.clampedScale(for: renderScaleFactor)
+        mtkView.contentScaleFactor = targetScale
+        context.coordinator.lastScale = targetScale
+        context.coordinator.lastRedrawTick = redrawTick
 
         if let device = MTLCreateSystemDefaultDevice(),
            let coord = GalMetalViewportCoordinator(device: device, handleProvider: coreHandleProvider) {
             coord.aspectMode = aspectMode
+            coord.scalingFilter = scalingFilter
+            coord.colorAdjustment = colorAdjustment
+            coord.smartIdlePowerSaver = smartIdlePowerSaver
+            coord.isPaused = isPaused
             mtkView.device = device
             mtkView.delegate = coord
             context.coordinator.renderer = coord
@@ -349,11 +433,36 @@ public struct GalMetalViewportView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: MTKView, context: Context) {
-        _ = uiView
-        context.coordinator.renderer?.aspectMode = aspectMode
+        if uiView.preferredFramesPerSecond != frameRateCap.rawValue {
+            uiView.preferredFramesPerSecond = frameRateCap.rawValue
+        }
+        let targetScale = Self.clampedScale(for: renderScaleFactor)
+        if abs(targetScale - context.coordinator.lastScale) > 0.02 {
+            uiView.contentScaleFactor = targetScale
+            context.coordinator.lastScale = targetScale
+            context.coordinator.renderer?.requestRedraw()
+        }
+        if let renderer = context.coordinator.renderer {
+            renderer.aspectMode = aspectMode
+            renderer.scalingFilter = scalingFilter
+            renderer.colorAdjustment = colorAdjustment
+            renderer.smartIdlePowerSaver = smartIdlePowerSaver
+            renderer.isPaused = isPaused
+            if redrawTick != context.coordinator.lastRedrawTick {
+                context.coordinator.lastRedrawTick = redrawTick
+                renderer.requestRedraw()
+            }
+        }
+    }
+
+    private static func clampedScale(for factor: Double) -> CGFloat {
+        let native = UIScreen.main.scale
+        return max(0.75, min(native, native * CGFloat(min(max(factor, 0.5), 1.5))))
     }
 
     public final class Holder {
         var renderer: GalMetalViewportCoordinator?
+        var lastScale: CGFloat = 1.0
+        var lastRedrawTick: UInt64 = 0
     }
 }

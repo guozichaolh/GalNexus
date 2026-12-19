@@ -7,6 +7,8 @@ public struct JITControlCenterView: View {
     @EnvironmentObject private var artworkService: AnimeArtworkService
     @EnvironmentObject private var themeManager: AnimeThemeManager
     @EnvironmentObject private var controllerManager: PhysicalControllerManager
+    @EnvironmentObject private var keyboardBridge: HardwareKeyboardBridge
+    @State private var showGallerySheet = false
 
     public init() {}
 
@@ -27,6 +29,9 @@ public struct JITControlCenterView: View {
                 }
             }
             .navigationTitle("模拟与二次元设定")
+            .sheet(isPresented: $showGallerySheet) {
+                ScreenshotGalleryView()
+            }
         }
     }
 
@@ -143,7 +148,27 @@ public struct JITControlCenterView: View {
                     )
                 }
 
-                Text("支持 PS5 DualSense / Xbox / Switch Pro / MFi；游玩时打开快捷栏「手柄」可自由切换 360° 摇杆、十字键、Turbo 连发与拖拽排版。")
+                HStack {
+                    Text("外部蓝牙 / iPad 键盘")
+                        .font(AnimeFont.body)
+                        .foregroundColor(AnimeColors.textPrimary)
+                    Spacer()
+                    AnimePillBadge(
+                        keyboardBridge.isConnected ? "已连接（Cmd+S/L/P/K）" : "未连接",
+                        tint: keyboardBridge.isConnected ? AnimeColors.mintEmerald : AnimeColors.skyCyan,
+                        systemImage: "keyboard.fill"
+                    )
+                }
+
+                Button {
+                    showGallerySheet = true
+                } label: {
+                    Label("打开截图相册（查看 / 分享 CG）", systemImage: "photo.on.rectangle.angled")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.skyCyan, AnimeColors.starlightViolet]))
+
+                Text("支持 PS5 DualSense / Xbox / Switch Pro / MFi；游玩时打开快捷栏「设置 / 工具箱」可调自定义分辨率、CAS 锐化、调色、鼠标触控板、虚拟键盘与金手指宏。")
                     .font(AnimeFont.subheadline)
                     .foregroundColor(AnimeColors.textSecondary)
             }

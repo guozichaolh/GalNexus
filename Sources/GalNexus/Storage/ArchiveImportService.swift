@@ -185,17 +185,11 @@ public final class ArchiveImportService: ObservableObject {
                     }
                 }
 
-                // Automatically unwrap single top-level container folder if present (excluding __MACOSX)
-                let topItems = try fm.contentsOfDirectory(at: stageURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
-                    .filter { $0.lastPathComponent != "__MACOSX" }
-
-                if topItems.count == 1,
-                   let onlyItem = topItems.first,
-                   ((try? onlyItem.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false) {
-                    try fm.moveItem(at: onlyItem, to: finalURL)
+                // Automatically unwrap up to 3 levels of single nested container folders (excluding __MACOSX)
+                let unwrappedSource = Self.unwrapSingleNestedDirectory(from: stageURL, maxDepth: 3, fm: fm)
+                try fm.moveItem(at: unwrappedSource, to: finalURL)
+                if unwrappedSource != stageURL {
                     try? fm.removeItem(at: stageURL)
-                } else {
-                    try fm.moveItem(at: stageURL, to: finalURL)
                 }
                 Self.normalizeRenPyRaptDirectoryIfNeeded(at: finalURL, fm: fm)
             }.value
@@ -214,6 +208,31 @@ public final class ArchiveImportService: ObservableObject {
             lastError = error.localizedDescription
             throw error
         }
+    }
+
+    nonisolated public static func unwrapSingleNestedDirectory(from rootURL: URL, maxDepth: Int = 3, fm: FileManager = .default) -> URL {
+        let stopFolderNames: Set<String> = ["www", "game", "data", "tyrano", "renpy", "script", "assets", "js"]
+        var current = rootURL
+        for _ in 0..<max(0, maxDepth) {
+            guard let items = try? fm.contentsOfDirectory(
+                at: current,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                break
+            }
+            let filtered = items.filter { $0.lastPathComponent != "__MACOSX" }
+            guard filtered.count == 1, let only = filtered.first else {
+                break
+            }
+            let isDir = (try? only.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard isDir else { break }
+            if stopFolderNames.contains(only.lastPathComponent.lowercased()) {
+                break
+            }
+            current = only
+        }
+        return current
     }
 
     nonisolated private static func normalizeRenPyRaptDirectoryIfNeeded(at rootURL: URL, fm: FileManager) {

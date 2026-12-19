@@ -117,8 +117,11 @@ public struct ActiveNativeGameRunnerView: View {
     @State private var showBacklogSheet = false
     @State private var showSaveSlotsSheet = false
     @State private var showEmulatorSettingsSheet = false
+    @State private var showToolsSheet = false
+    @State private var showVirtualKeyboard = false
     @State private var isEditingLayout = false
     @EnvironmentObject private var controllerManager: PhysicalControllerManager
+    @EnvironmentObject private var keyboardBridge: HardwareKeyboardBridge
 
     public init(
         game: GameEntry,
@@ -156,20 +159,43 @@ public struct ActiveNativeGameRunnerView: View {
                 GalMetalViewportView(
                     coreHandleProvider: { coordinator.currentHandle() },
                     aspectMode: gestureConfig.emulatorProfile.aspectRatioMode,
+                    scalingFilter: gestureConfig.emulatorProfile.scalingFilter,
+                    colorAdjustment: gestureConfig.emulatorProfile.colorAdjustment,
+                    renderScaleFactor: gestureConfig.emulatorProfile.renderScaleFactor,
+                    frameRateCap: gestureConfig.emulatorProfile.frameRateCap,
+                    smartIdlePowerSaver: gestureConfig.emulatorProfile.smartIdlePowerSaver,
+                    isPaused: coordinator.isPaused,
+                    redrawTick: coordinator.redrawTick,
                     onMetalLayerReady: { layerPtr in
                         coordinator.setMetalLayer(layerPtr)
                     }
                 )
                 DisplayFilterOverlay(filter: gestureConfig.emulatorProfile.visualFilterMode)
-                NativePointerSurface(
-                    gestureConfig: gestureConfig,
-                    onPointer: { type, nx, ny in
-                        coordinator.sendNormalizedPointer(type: type, nx: nx, ny: ny)
-                    },
-                    onGesture: { event in
-                        handleGesture(event)
-                    }
-                )
+                if gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse {
+                    TrackpadCursorOverlay(
+                        sensitivity: gestureConfig.emulatorProfile.trackpadSensitivity,
+                        hapticsEnabled: gestureConfig.emulatorProfile.hapticFeedbackEnabled,
+                        onPointerEvent: { type, nx, ny, right in
+                            coordinator.sendNormalizedPointer(type: type, nx: nx, ny: ny, rightButton: right)
+                        },
+                        onClickAt: { nx, ny, right in
+                            coordinator.sendNormalizedPointer(type: GAL_INPUT_POINTER_DOWN, nx: nx, ny: ny, rightButton: right)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                                coordinator.sendNormalizedPointer(type: GAL_INPUT_POINTER_UP, nx: nx, ny: ny, rightButton: right)
+                            }
+                        }
+                    )
+                } else {
+                    NativePointerSurface(
+                        gestureConfig: gestureConfig,
+                        onPointer: { type, nx, ny in
+                            coordinator.sendNormalizedPointer(type: type, nx: nx, ny: ny)
+                        },
+                        onGesture: { event in
+                            handleGesture(event)
+                        }
+                    )
+                }
             }
 
             if gestureConfig.respectSafeArea {
@@ -200,6 +226,42 @@ public struct ActiveNativeGameRunnerView: View {
                     .padding(.top, 54)
                     .padding(.trailing, 14)
                     Spacer()
+                }
+            }
+
+            if showVirtualKeyboard {
+                VStack {
+                    Spacer()
+                    VirtualKeyboardOverlay(
+                        hapticsEnabled: gestureConfig.emulatorProfile.hapticFeedbackEnabled,
+                        onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+                        onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+                        onClose: { showVirtualKeyboard = false }
+                    )
+                }
+            }
+
+            if coordinator.isPaused {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Label("已暂停", systemImage: "pause.circle.fill")
+                            .font(AnimeFont.bodyBold)
+                            .foregroundColor(AnimeColors.amberStar)
+                        Button("继续") { coordinator.setPaused(false) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AnimeColors.mintEmerald)
+                            .font(AnimeFont.badge)
+                        Button("单帧步进") { coordinator.stepSingleFrame() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AnimeColors.skyCyan)
+                            .font(AnimeFont.badge)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(AnimeColors.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AnimeColors.amberStar.opacity(0.6), lineWidth: 1))
+                    .padding(.bottom, showVirtualKeyboard ? 230 : 88)
                 }
             }
 
@@ -250,6 +312,24 @@ public struct ActiveNativeGameRunnerView: View {
                     isEditingLayout.toggle()
                     isHUDExpanded = false
                 },
+                isPaused: coordinator.isPaused,
+                onTogglePause: { coordinator.togglePause() },
+                onStepFrame: { coordinator.stepSingleFrame() },
+                onSoftReset: { coordinator.softReset(with: gestureConfig.emulatorProfile) },
+                isTrackpadMode: gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse,
+                onToggleTrackpad: {
+                    gestureConfig.emulatorProfile.touchControlMode =
+                        (gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse) ? .directTouch : .trackpadMouse
+                },
+                isVirtualKeyboardVisible: showVirtualKeyboard,
+                onToggleVirtualKeyboard: {
+                    showVirtualKeyboard.toggle()
+                    isHUDExpanded = false
+                },
+                onOpenToolsSheet: { showToolsSheet = true },
+                hookFontSize: gestureConfig.emulatorProfile.hookFontSize,
+                hookOverlayOpacity: gestureConfig.emulatorProfile.hookOverlayOpacity,
+                onTapDialogueHook: { showBacklogSheet = true },
                 onScreenshot: {
                     coordinator.captureScreenshot()
                 },
@@ -318,18 +398,31 @@ public struct ActiveNativeGameRunnerView: View {
         .statusBarHidden(true)
         .onAppear {
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
-            coordinator.emulationSpeed = gestureConfig.emulatorProfile.emulationSpeed
+            coordinator.applyProfileChanges(gestureConfig.emulatorProfile)
             controllerManager.bindSession(
                 profileProvider: { gestureConfig.emulatorProfile },
                 callbacks: makeControlCallbacks()
+            )
+            keyboardBridge.bindSession(
+                onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+                onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+                onShortcut: { shortcut in
+                    switch shortcut {
+                    case .quickSave: coordinator.quickSave()
+                    case .quickLoad: coordinator.quickLoad()
+                    case .togglePause: coordinator.togglePause()
+                    case .captureScreenshot: coordinator.captureScreenshot()
+                    }
+                }
             )
         }
         .onChange(of: gestureConfig) { updated in
             library.updateGame(id: game.id) { $0.gestureProfile = updated }
             AppOrientationController.shared.orientationLock = updated.orientationLock
-            coordinator.emulationSpeed = updated.emulatorProfile.emulationSpeed
+            coordinator.applyProfileChanges(updated.emulatorProfile)
         }
         .onDisappear {
+            keyboardBridge.unbindSession()
             controllerManager.unbindSession()
             coordinator.cleanup()
         }
@@ -338,39 +431,43 @@ public struct ActiveNativeGameRunnerView: View {
                 slotsProvider: { coordinator.listSaveSlots() },
                 onSaveSlot: { coordinator.saveState(slot: $0) },
                 onLoadSlot: { coordinator.loadState(slot: $0) },
-                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) }
+                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) },
+                onExportSlotURL: { coordinator.saveFileURL(for: $0) },
+                onImportSlotURL: { coordinator.importSaveFile(from: $0, to: $1) }
             )
         }
         .sheet(isPresented: $showEmulatorSettingsSheet) {
             EmulatorSettingsSheet(
                 gestureConfig: $gestureConfig,
                 controllerName: controllerManager.connectedControllerName,
+                keyboardConnected: keyboardBridge.isConnected,
                 onEnterLayoutEdit: {
                     isEditingLayout = true
                     isHUDExpanded = false
+                },
+                onApplyResolutionSoftReset: {
+                    coordinator.softReset(with: gestureConfig.emulatorProfile)
                 }
             )
         }
+        .sheet(isPresented: $showToolsSheet) {
+            CheatAndToolsSheet(
+                macros: $gestureConfig.emulatorProfile.customMacros,
+                mode: .native(
+                    encodingOverride: library.games.first(where: { $0.id == game.id })?.encodingOverride ?? game.encodingOverride,
+                    activeViewportText: "\(coordinator.activeViewportSize.0)×\(coordinator.activeViewportSize.1)",
+                    currentFPS: coordinator.currentFPS,
+                    availableMemoryMB: memoryManager.availableMemoryMB,
+                    jitText: jitManager.badgeText,
+                    onHotSwitchEncoding: { coordinator.hotSwitchEncoding($0) },
+                    onPurgeMemory: { coordinator.purgeMemoryCache() },
+                    onSoftReset: { coordinator.softReset(with: gestureConfig.emulatorProfile) }
+                ),
+                onExecuteMacro: { coordinator.executeMacro($0) }
+            )
+        }
         .sheet(isPresented: $showBacklogSheet) {
-            NavigationStack {
-                List(coreBridge.dialogueHistory.reversed()) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !item.speaker.isEmpty {
-                            Text(item.speaker)
-                                .font(AnimeFont.badge)
-                                .foregroundColor(AnimeColors.sakuraPink)
-                        }
-                        Text(item.text)
-                            .font(AnimeFont.body)
-                    }
-                }
-                .navigationTitle("文本 Hook 履历")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("关闭") { showBacklogSheet = false }
-                    }
-                }
-            }
+            DialogueBacklogSheet(entries: coreBridge.dialogueHistory)
         }
     }
 

@@ -90,8 +90,11 @@ private struct ActiveWebGameRunnerView: View {
     @State private var showBacklogSheet = false
     @State private var showSaveSlotsSheet = false
     @State private var showEmulatorSettingsSheet = false
+    @State private var showToolsSheet = false
+    @State private var showVirtualKeyboard = false
     @State private var isEditingLayout = false
     @EnvironmentObject private var controllerManager: PhysicalControllerManager
+    @EnvironmentObject private var keyboardBridge: HardwareKeyboardBridge
 
     init(
         game: GameEntry,
@@ -156,6 +159,16 @@ private struct ActiveWebGameRunnerView: View {
                     textHookEnabled: textHookEnabled
                 )
                 DisplayFilterOverlay(filter: gestureConfig.emulatorProfile.visualFilterMode)
+                if gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse {
+                    TrackpadCursorOverlay(
+                        sensitivity: gestureConfig.emulatorProfile.trackpadSensitivity,
+                        hapticsEnabled: gestureConfig.emulatorProfile.hapticFeedbackEnabled,
+                        onPointerEvent: { _, _, _, _ in },
+                        onClickAt: { nx, ny, right in
+                            coordinator.sendNormalizedPointerClick(nx: nx, ny: ny, rightButton: right)
+                        }
+                    )
+                }
             }
 
             let webLayer = Group {
@@ -200,6 +213,38 @@ private struct ActiveWebGameRunnerView: View {
                 }
             }
 
+            if showVirtualKeyboard {
+                VStack {
+                    Spacer()
+                    VirtualKeyboardOverlay(
+                        hapticsEnabled: gestureConfig.emulatorProfile.hapticFeedbackEnabled,
+                        onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+                        onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+                        onClose: { showVirtualKeyboard = false }
+                    )
+                }
+            }
+
+            if coordinator.isPaused {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Label("已暂停", systemImage: "pause.circle.fill")
+                            .font(AnimeFont.bodyBold)
+                            .foregroundColor(AnimeColors.amberStar)
+                        Button("继续") { coordinator.setPaused(false) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AnimeColors.mintEmerald)
+                            .font(AnimeFont.badge)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(AnimeColors.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AnimeColors.amberStar.opacity(0.6), lineWidth: 1))
+                    .padding(.bottom, showVirtualKeyboard ? 230 : 88)
+                }
+            }
+
             FloatingControlBar(
                 isExpanded: $isHUDExpanded,
                 gestureConfig: $gestureConfig,
@@ -240,6 +285,23 @@ private struct ActiveWebGameRunnerView: View {
                     isEditingLayout.toggle()
                     isHUDExpanded = false
                 },
+                isPaused: coordinator.isPaused,
+                onTogglePause: { coordinator.togglePause() },
+                onSoftReset: { coordinator.softReset() },
+                isTrackpadMode: gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse,
+                onToggleTrackpad: {
+                    gestureConfig.emulatorProfile.touchControlMode =
+                        (gestureConfig.emulatorProfile.touchControlMode == .trackpadMouse) ? .directTouch : .trackpadMouse
+                },
+                isVirtualKeyboardVisible: showVirtualKeyboard,
+                onToggleVirtualKeyboard: {
+                    showVirtualKeyboard.toggle()
+                    isHUDExpanded = false
+                },
+                onOpenToolsSheet: { showToolsSheet = true },
+                hookFontSize: gestureConfig.emulatorProfile.hookFontSize,
+                hookOverlayOpacity: gestureConfig.emulatorProfile.hookOverlayOpacity,
+                onTapDialogueHook: { showBacklogSheet = true },
                 onScreenshot: { coordinator.captureScreenshot() },
                 onToggleTextHook: {
                     textHookEnabled.toggle()
@@ -302,18 +364,31 @@ private struct ActiveWebGameRunnerView: View {
             memoryManager.acquireArena(.tier1NativeOrWeb)
             jitManager.refreshStatus(reason: .preGameLaunch)
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
-            coordinator.setEmulationSpeed(gestureConfig.emulatorProfile.emulationSpeed)
+            coordinator.applyProfile(gestureConfig.emulatorProfile)
             controllerManager.bindSession(
                 profileProvider: { gestureConfig.emulatorProfile },
                 callbacks: makeControlCallbacks()
+            )
+            keyboardBridge.bindSession(
+                onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+                onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+                onShortcut: { shortcut in
+                    switch shortcut {
+                    case .quickSave: coordinator.saveState(slot: 0)
+                    case .quickLoad: coordinator.loadState(slot: 0)
+                    case .togglePause: coordinator.togglePause()
+                    case .captureScreenshot: coordinator.captureScreenshot()
+                    }
+                }
             )
         }
         .onChange(of: gestureConfig) { updated in
             library.updateGame(id: game.id) { $0.gestureProfile = updated }
             AppOrientationController.shared.orientationLock = updated.orientationLock
-            coordinator.setEmulationSpeed(updated.emulatorProfile.emulationSpeed)
+            coordinator.applyProfile(updated.emulatorProfile)
         }
         .onDisappear {
+            keyboardBridge.unbindSession()
             controllerManager.unbindSession()
             coordinator.cleanup()
             memoryManager.releaseActiveArena()
@@ -324,39 +399,39 @@ private struct ActiveWebGameRunnerView: View {
                 slotsProvider: { coordinator.listSaveSlots() },
                 onSaveSlot: { coordinator.saveState(slot: $0) },
                 onLoadSlot: { coordinator.loadState(slot: $0) },
-                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) }
+                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) },
+                onExportSlotURL: { coordinator.exportSlotFileURL(slot: $0) },
+                onImportSlotURL: { coordinator.importSlotFile(from: $0, to: $1) }
             )
         }
         .sheet(isPresented: $showEmulatorSettingsSheet) {
             EmulatorSettingsSheet(
                 gestureConfig: $gestureConfig,
                 controllerName: controllerManager.connectedControllerName,
+                keyboardConnected: keyboardBridge.isConnected,
                 onEnterLayoutEdit: {
                     isEditingLayout = true
                     isHUDExpanded = false
                 }
             )
         }
+        .sheet(isPresented: $showToolsSheet) {
+            CheatAndToolsSheet(
+                macros: $gestureConfig.emulatorProfile.customMacros,
+                mode: .web(
+                    availableMemoryMB: memoryManager.availableMemoryMB,
+                    jitText: jitManager.badgeText,
+                    onEvaluateJS: { await coordinator.evaluateCheat(js: $0) },
+                    onListStorage: { coordinator.listLocalStorageEntries() },
+                    onUpdateStorage: { coordinator.updateLocalStorageEntry(key: $0, value: $1) },
+                    onPurgeCache: { coordinator.purgeWebCache() },
+                    onSoftReset: { coordinator.softReset() }
+                ),
+                onExecuteMacro: { coordinator.executeMacro($0) }
+            )
+        }
         .sheet(isPresented: $showBacklogSheet) {
-            NavigationStack {
-                List(coreBridge.dialogueHistory.reversed()) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !item.speaker.isEmpty {
-                            Text(item.speaker)
-                                .font(AnimeFont.badge)
-                                .foregroundColor(AnimeColors.sakuraPink)
-                        }
-                        Text(item.text)
-                            .font(AnimeFont.body)
-                    }
-                }
-                .navigationTitle("文本 Hook 履历")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("关闭") { showBacklogSheet = false }
-                    }
-                }
-            }
+            DialogueBacklogSheet(entries: coreBridge.dialogueHistory)
         }
     }
 

@@ -17,6 +17,7 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     @Published public private(set) var isLoading: Bool = true
     @Published public private(set) var loadError: String?
     @Published public private(set) var toastMessage: String?
+    @Published public private(set) var isPaused: Bool = false
 
     public let game: GameEntry
     private let saveStore: WebSavePersistenceStore
@@ -31,6 +32,11 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     private var memoryHandlerToken: UUID?
     private var memoryManager: MemoryBudgetManager?
     private var onTouchActionHandler: ((TouchDispatcherEvent) -> Void)?
+    private var activeProfile: EmulatorControlProfile
+    private var autoSaveTimer: Timer?
+    private var resignObserver: NSObjectProtocol?
+    private var lastAutoSaveIntervalMin: Int = 3
+    private var macroTask: Task<Void, Never>?
 
     @MainActor
     public init(
@@ -47,6 +53,8 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         self.encodingService = encodingService
         self.memoryManager = memoryManager
         self.onTouchActionHandler = onTouchAction
+        self.activeProfile = game.gestureProfile.emulatorProfile
+        self.lastAutoSaveIntervalMin = game.gestureProfile.emulatorProfile.autoSaveIntervalMinutes
         let saveDir = library.saveDirectory(for: game.id)
         self.saveStore = WebSavePersistenceStore(saveDirectory: saveDir)
         super.init()
@@ -56,9 +64,15 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
                 self?.trimWebMemoryCache()
             }
         }
+        registerAutoSaveLifecycle()
+        configureAutoSaveTimer(intervalMinutes: activeProfile.autoSaveIntervalMinutes)
     }
 
     deinit {
+        autoSaveTimer?.invalidate()
+        if let obs = resignObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
         if let token = memoryHandlerToken {
             memoryManager?.removeEvictionHandler(token)
             memoryHandlerToken = nil
@@ -168,10 +182,116 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         dispatchAction("set_speed", payloadJSON: "{speed:\(speed.rawValue)}")
     }
 
+    public func applyProfile(_ profile: EmulatorControlProfile) {
+        activeProfile = profile
+        setEmulationSpeed(profile.emulationSpeed)
+        dispatchAction("set_volume", payloadJSON: "{volume:\(profile.audioConfig.volume),muted:\(profile.audioConfig.isMuted ? "true" : "false")}")
+        dispatchAction(
+            "set_viewport",
+            payloadJSON: "{scale:\(profile.renderScaleFactor),rendering:'\(profile.scalingFilter.webRenderingCSS)'}"
+        )
+        let adj = profile.colorAdjustment.clamped()
+        dispatchAction(
+            "set_color_filter",
+            payloadJSON: "{brightness:\(adj.brightness),contrast:\(adj.contrast),saturation:\(adj.saturation)}"
+        )
+        if profile.autoSaveIntervalMinutes != lastAutoSaveIntervalMin {
+            lastAutoSaveIntervalMin = profile.autoSaveIntervalMinutes
+            configureAutoSaveTimer(intervalMinutes: profile.autoSaveIntervalMinutes)
+        }
+    }
+
+    @MainActor
+    public func togglePause() {
+        setPaused(!isPaused)
+    }
+
+    @MainActor
+    public func setPaused(_ paused: Bool) {
+        isPaused = paused
+        dispatchAction("pause_toggle", payloadJSON: "{paused:\(paused ? "true" : "false")}")
+        showToast(paused ? "已暂停 Web 运行" : "已恢复 Web 运行")
+    }
+
+    @MainActor
+    public func softReset() {
+        saveAutoSlot()
+        isPaused = false
+        webView?.reload()
+        showToast("已软重启 Web 游戏")
+    }
+
+    public func sendNormalizedPointerClick(nx: CGFloat, ny: CGFloat, rightButton: Bool = false) {
+        let cx = min(max(Double(nx), 0.0), 1.0)
+        let cy = min(max(Double(ny), 0.0), 1.0)
+        dispatchAction("pointer_click", payloadJSON: "{nx:\(cx),ny:\(cy),rightButton:\(rightButton ? "true" : "false")}")
+    }
+
+    @MainActor
+    public func evaluateCheat(js: String) async -> String {
+        guard let webView else { return "WebView 未就绪" }
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: ["code": js], options: []),
+              let jsonStr = String(data: jsonData, encoding: .utf8) else {
+            return "脚本编码失败"
+        }
+        let expr = "window.__galnexusDispatchAction ? String(window.__galnexusDispatchAction('eval_cheat', \(jsonStr))) : 'bridge unavailable'"
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(expr) { value, error in
+                if let error {
+                    continuation.resume(returning: "ERROR: \(error.localizedDescription)")
+                } else if let value {
+                    continuation.resume(returning: String(describing: value))
+                } else {
+                    continuation.resume(returning: "undefined")
+                }
+            }
+        }
+    }
+
+    public func listLocalStorageEntries() -> [(String, String)] {
+        saveStore.snapshotLocalStorage().sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
+    @MainActor
+    public func updateLocalStorageEntry(key: String, value: String) {
+        saveStore.setLocalStorageItem(key: key, value: value)
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: [key, value], options: []),
+              let arrStr = String(data: payloadData, encoding: .utf8) else { return }
+        let js = "(function(p){try{localStorage.setItem(p[0],p[1]);}catch(_){}})(\(arrStr));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+        showToast("已写入 localStorage: \(key)")
+    }
+
+    @MainActor
+    public func purgeWebCache() {
+        trimWebMemoryCache()
+        memoryManager?.refresh()
+        showToast("已清理 WebKit 缓存")
+    }
+
+    @MainActor
+    public func executeMacro(_ macro: EmulatorMacro) {
+        macroTask?.cancel()
+        macroTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let delayNs = UInt64(max(30, macro.stepIntervalMs)) * 1_000_000
+            for step in macro.steps {
+                if Task.isCancelled { break }
+                self.handleEmulatorBindingPress(step)
+                try? await Task.sleep(nanoseconds: delayNs / 2)
+                self.handleEmulatorBindingRelease(step)
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            self.showToast("宏执行完毕：\(macro.name)")
+        }
+    }
+
     @MainActor
     public func handleEmulatorBindingPress(
         _ binding: EmulatorKeyBinding,
-        onToggleSpeed: () -> Void = {}
+        onToggleSpeed: () -> Void = {},
+        onTogglePause: (() -> Void)? = nil,
+        onSoftReset: (() -> Void)? = nil
     ) {
         if let spec = binding.virtualKeySpec {
             sendVirtualKey(isDown: true, spec: spec)
@@ -186,6 +306,10 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
             captureScreenshot()
         case .actionFastForwardToggle:
             onToggleSpeed()
+        case .actionPauseToggle:
+            (onTogglePause ?? togglePause)()
+        case .actionSoftReset:
+            (onSoftReset ?? softReset)()
         default:
             if let action = binding.webAction {
                 dispatchAction(action)
@@ -205,7 +329,11 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     }
 
     public func listSaveSlots(maxSlots: Int = 6) -> [SaveStateSlotInfo] {
-        (0..<maxSlots).map { slot in
+        var slotIDs = Array(0..<maxSlots)
+        if saveStore.slotMetadata(slot: EmulatorControlProfile.autoSaveSlotID).exists {
+            slotIDs.insert(EmulatorControlProfile.autoSaveSlotID, at: 0)
+        }
+        return slotIDs.map { slot in
             let meta = saveStore.slotMetadata(slot: slot)
             let thumbURL = saveStore.slotThumbnailURL(for: slot)
             let thumb = meta.exists ? UIImage(contentsOfFile: thumbURL.path) : nil
@@ -220,7 +348,7 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     }
 
     @MainActor
-    public func saveState(slot: Int) {
+    public func saveState(slot: Int, silent: Bool = false) {
         dispatchAction("flush_storage")
         let saved = saveStore.saveSlotSnapshot(slot: slot)
         if saved, let webView {
@@ -231,7 +359,38 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
                 }
             }
         }
-        showToast(saved ? "已保存 Web 存档槽 Slot \(slot)" : "存档槽保存失败")
+        if !silent {
+            let label = slot == EmulatorControlProfile.autoSaveSlotID ? "自动存档" : "Slot \(slot)"
+            showToast(saved ? "已保存 Web 存档槽 \(label)" : "存档槽保存失败")
+        }
+    }
+
+    @MainActor
+    public func saveAutoSlot() {
+        saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
+    }
+
+    public func exportSlotFileURL(slot: Int) -> URL? {
+        let url = saveStore.slotFileURL(for: slot)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    @MainActor
+    public func importSlotFile(from sourceURL: URL, to slot: Int) -> Bool {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+        let destURL = saveStore.slotFileURL(for: slot)
+        do {
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+            showToast("已导入 Web 存档至 Slot \(slot)")
+            return true
+        } catch {
+            showToast("导入存档失败: \(error.localizedDescription)")
+            return false
+        }
     }
 
     @MainActor
@@ -289,6 +448,17 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     }
 
     public func cleanup() {
+        macroTask?.cancel()
+        macroTask = nil
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        if let obs = resignObserver {
+            NotificationCenter.default.removeObserver(obs)
+            resignObserver = nil
+        }
+        if activeProfile.autoSaveOnExit {
+            saveStore.saveSlotSnapshot(slot: EmulatorControlProfile.autoSaveSlotID)
+        }
         if let token = memoryHandlerToken {
             let m = memoryManager
             memoryHandlerToken = nil
@@ -306,6 +476,32 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         resolvedLocation = nil
     }
 
+    private func registerAutoSaveLifecycle() {
+        guard resignObserver == nil else { return }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.activeProfile.autoSaveOnExit else { return }
+                self.saveAutoSlot()
+            }
+        }
+    }
+
+    private func configureAutoSaveTimer(intervalMinutes: Int) {
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        guard intervalMinutes > 0 else { return }
+        autoSaveTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(intervalMinutes * 60), repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isPaused, !self.isLoading else { return }
+                self.saveAutoSlot()
+            }
+        }
+    }
+
     private func trimWebMemoryCache() {
         WKWebsiteDataStore.nonPersistent().removeData(
             ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache],
@@ -318,6 +514,7 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
             self.isLoading = false
+            self.applyProfile(self.activeProfile)
         }
     }
 

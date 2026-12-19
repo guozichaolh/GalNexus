@@ -380,6 +380,27 @@
         }
         return true;
 
+      case "pause_toggle":
+        var wantPaused = (payload && typeof payload.paused === "boolean") ? payload.paused : !isPaused;
+        return setPausedState(wantPaused);
+
+      case "set_volume":
+        var vol = (payload && typeof payload.volume === "number") ? payload.volume : masterVolume;
+        var muted = (payload && typeof payload.muted === "boolean") ? payload.muted : masterMuted;
+        return applyMasterAudio(vol, muted);
+
+      case "set_viewport":
+        return applyViewportSettings(payload || {});
+
+      case "set_color_filter":
+        return applyColorFilter(payload || {});
+
+      case "pointer_click":
+        return dispatchNormalizedPointerClick(payload || {});
+
+      case "eval_cheat":
+        return evalCheatSnippet(payload && payload.code ? String(payload.code) : "");
+
       default:
         return false;
     }
@@ -682,10 +703,15 @@
     }
   }
 
-  /* ---- 7.5. Emulation Speed Multiplier (Media + Timers) ---- */
+  /* ---- 7.5. Emulation Speed Multiplier, Audio Gain, Pause & Display Filters ---- */
   var currentSpeedMultiplier = 1.0;
+  var isPaused = false;
+  var masterVolume = 1.0;
+  var masterMuted = false;
+  var pausedRAFQueue = [];
   var origSetTimeout = typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : null;
   var origSetInterval = typeof global.setInterval === "function" ? global.setInterval.bind(global) : null;
+  var origRAF = typeof global.requestAnimationFrame === "function" ? global.requestAnimationFrame.bind(global) : null;
 
   function applyMediaPlaybackRate() {
     if (!global.document || typeof global.document.querySelectorAll !== "function") return;
@@ -693,7 +719,156 @@
     for (var i = 0; i < els.length; i++) {
       try {
         els[i].playbackRate = currentSpeedMultiplier;
+        els[i].volume = masterVolume;
+        els[i].muted = masterMuted;
       } catch (_) {}
+    }
+  }
+
+  function applyMasterAudio(vol, muted) {
+    var clampedVol = Number(vol);
+    if (!isFinite(clampedVol)) clampedVol = 1.0;
+    masterVolume = Math.max(0.0, Math.min(1.0, clampedVol));
+    masterMuted = Boolean(muted);
+    if (global.document && typeof global.document.querySelectorAll === "function") {
+      var els = global.document.querySelectorAll("audio, video");
+      for (var i = 0; i < els.length; i++) {
+        try {
+          els[i].volume = masterVolume;
+          els[i].muted = masterMuted;
+        } catch (_) {}
+      }
+    }
+    return { volume: masterVolume, muted: masterMuted };
+  }
+
+  function setPausedState(wantPaused) {
+    isPaused = Boolean(wantPaused);
+    if (global.document && typeof global.document.querySelectorAll === "function") {
+      var els = global.document.querySelectorAll("audio, video");
+      for (var i = 0; i < els.length; i++) {
+        try {
+          if (isPaused) {
+            if (typeof els[i].pause === "function") els[i].pause();
+          } else if (typeof els[i].play === "function") {
+            var pr = els[i].play();
+            if (pr && typeof pr.catch === "function") pr.catch(function () {});
+          }
+        } catch (_) {}
+      }
+    }
+    for (var j = 0; j < trackedAudioContexts.length; j++) {
+      var ctx = trackedAudioContexts[j];
+      if (!ctx) continue;
+      try {
+        if (isPaused && typeof ctx.suspend === "function") {
+          ctx.suspend().catch(function () {});
+        } else if (!isPaused && typeof ctx.resume === "function") {
+          ctx.resume().catch(function () {});
+        }
+      } catch (_) {}
+    }
+    if (!isPaused && origRAF && pausedRAFQueue.length > 0) {
+      var pending = pausedRAFQueue.slice();
+      pausedRAFQueue = [];
+      for (var k = 0; k < pending.length; k++) {
+        origRAF(pending[k]);
+      }
+    }
+    return isPaused;
+  }
+
+  function ensureStyleElement(id) {
+    if (!global.document || typeof global.document.getElementById !== "function") return null;
+    var existing = global.document.getElementById(id);
+    if (existing) return existing;
+    if (typeof global.document.createElement !== "function") return null;
+    var el = global.document.createElement("style");
+    el.id = id;
+    var host = global.document.head || global.document.documentElement;
+    if (host && typeof host.appendChild === "function") {
+      host.appendChild(el);
+    }
+    return el;
+  }
+
+  function applyViewportSettings(payload) {
+    var scale = Number(payload.scale);
+    if (!isFinite(scale) || scale <= 0) scale = 1.0;
+    scale = Math.max(0.5, Math.min(2.0, scale));
+    var rendering = String(payload.rendering || "auto");
+    var styleEl = ensureStyleElement("galnexus-viewport-style");
+    if (styleEl) {
+      var rules = [
+        "canvas, img { image-rendering: " + rendering + " !important; }"
+      ];
+      if (Math.abs(scale - 1.0) > 0.01) {
+        rules.push("html { zoom: " + scale.toFixed(2) + "; }");
+      }
+      styleEl.textContent = rules.join("\n");
+    }
+    return { scale: scale, rendering: rendering };
+  }
+
+  function applyColorFilter(payload) {
+    var b = Number(payload.brightness);
+    var c = Number(payload.contrast);
+    var s = Number(payload.saturation);
+    if (!isFinite(b)) b = 0.0;
+    if (!isFinite(c)) c = 1.0;
+    if (!isFinite(s)) s = 1.0;
+    var brightCSS = Math.max(0.2, Math.min(2.0, 1.0 + b)).toFixed(2);
+    var contrastCSS = Math.max(0.5, Math.min(2.0, c)).toFixed(2);
+    var satCSS = Math.max(0.0, Math.min(2.5, s)).toFixed(2);
+    var filterExpr = "brightness(" + brightCSS + ") contrast(" + contrastCSS + ") saturate(" + satCSS + ")";
+    var styleEl = ensureStyleElement("galnexus-color-filter-style");
+    if (styleEl) {
+      styleEl.textContent = "html { filter: " + filterExpr + " !important; }";
+    }
+    return filterExpr;
+  }
+
+  function dispatchNormalizedPointerClick(payload) {
+    if (!global.document) return false;
+    var nx = Math.max(0, Math.min(1, Number(payload.nx) || 0.5));
+    var ny = Math.max(0, Math.min(1, Number(payload.ny) || 0.5));
+    var right = Boolean(payload.rightButton);
+    var vw = Number(global.innerWidth) || 1280;
+    var vh = Number(global.innerHeight) || 720;
+    var cx = Math.round(nx * vw);
+    var cy = Math.round(ny * vh);
+    var target = (typeof global.document.elementFromPoint === "function" ? global.document.elementFromPoint(cx, cy) : null)
+      || (typeof global.document.querySelector === "function" ? global.document.querySelector("canvas") : null)
+      || global.document.body
+      || global.document.documentElement;
+    if (!target || typeof target.dispatchEvent !== "function") return false;
+    var MouseCtor = global.MouseEvent || global.Event;
+    if (!MouseCtor) return false;
+    var btn = right ? 2 : 0;
+    var evList = right ? ["mousemove", "mousedown", "mouseup", "contextmenu"] : ["mousemove", "mousedown", "mouseup", "click"];
+    for (var i = 0; i < evList.length; i++) {
+      target.dispatchEvent(new MouseCtor(evList[i], {
+        clientX: cx,
+        clientY: cy,
+        button: btn,
+        bubbles: true,
+        cancelable: true
+      }));
+    }
+    return { x: cx, y: cy, button: btn };
+  }
+
+  function evalCheatSnippet(code) {
+    if (!code) return "";
+    try {
+      var result = (0, eval)(code);
+      if (result === undefined) return "undefined";
+      if (typeof result === "object" && result !== null) {
+        try { return JSON.stringify(result); } catch (_) { return String(result); }
+      }
+      return String(result);
+    } catch (err) {
+      return "ERROR: " + (err && err.message ? err.message : String(err));
     }
   }
 
@@ -706,16 +881,33 @@
     return currentSpeedMultiplier;
   };
 
+  if (origRAF) {
+    global.requestAnimationFrame = function (cb) {
+      if (isPaused) {
+        pausedRAFQueue.push(cb);
+        return -pausedRAFQueue.length;
+      }
+      return origRAF(cb);
+    };
+  }
+
   if (origSetTimeout && origSetInterval) {
     global.setTimeout = function (fn, delay) {
       var args = Array.prototype.slice.call(arguments, 2);
       var ms = typeof delay === "number" && delay > 0 ? Math.max(0, Math.round(delay / currentSpeedMultiplier)) : delay;
+      if (isPaused) {
+        return origSetTimeout(function () {
+          if (!isPaused && typeof fn === "function") fn.apply(null, args);
+        }, Math.max(ms || 0, 200));
+      }
       return origSetTimeout.apply(null, [fn, ms].concat(args));
     };
     global.setInterval = function (fn, delay) {
       var args = Array.prototype.slice.call(arguments, 2);
       var ms = typeof delay === "number" && delay > 0 ? Math.max(4, Math.round(delay / currentSpeedMultiplier)) : delay;
-      return origSetInterval.apply(null, [fn, ms].concat(args));
+      return origSetInterval(function () {
+        if (!isPaused && typeof fn === "function") fn.apply(null, args);
+      }, ms);
     };
   }
 
@@ -730,6 +922,10 @@
     global.addEventListener("visibilitychange", function () {
       if (global.document && global.document.visibilityState === "hidden") {
         flushAllLocalStorage();
+      } else if (global.document && global.document.visibilityState === "visible" && !isPaused) {
+        if (typeof global.__galnexusResumeAudio === "function") {
+          global.__galnexusResumeAudio();
+        }
       }
     });
   }

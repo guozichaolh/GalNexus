@@ -13,6 +13,7 @@ public struct LibraryView: View {
     @State private var filterCamp: EngineCamp? = nil
     @State private var activePlayGame: GameEntry?
     @State private var editingGame: GameEntry?
+    @State private var showGallerySheet = false
     @State private var alertMessage: String?
 
     private let columns = [
@@ -113,12 +114,21 @@ public struct LibraryView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        selectedTab = 1
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(AnimeColors.sakuraPink)
+                    HStack(spacing: 12) {
+                        Button {
+                            showGallerySheet = true
+                        } label: {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(AnimeColors.skyCyan)
+                        }
+                        Button {
+                            selectedTab = 1
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(AnimeColors.sakuraPink)
+                        }
                     }
                 }
             }
@@ -127,6 +137,9 @@ public struct LibraryView: View {
             }
             .sheet(item: $editingGame) { game in
                 GameDetailConfigSheet(gameID: game.id)
+            }
+            .sheet(isPresented: $showGallerySheet) {
+                ScreenshotGalleryView()
             }
             .alert("提示", isPresented: Binding(
                 get: { alertMessage != nil },

@@ -303,3 +303,69 @@ test("supports emulation speed multiplier via set_speed action", () => {
   assert.equal(fakeWindow.__galnexusSetSpeed(10.0), 4.0);
   assert.equal(fakeVideo.playbackRate, 4.0);
 });
+
+test("supports set_volume and mute toggle via audio/video elements", () => {
+  const { fakeWindow, fakeVideo } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  fakeVideo.volume = 1.0;
+  const res = fakeWindow.__galnexusDispatchAction("set_volume", { volume: 0.4, muted: true });
+  assert.equal(res.volume, 0.4);
+  assert.equal(res.muted, true);
+  assert.equal(fakeVideo.volume, 0.4);
+  assert.equal(fakeVideo.muted, true);
+
+  const res2 = fakeWindow.__galnexusDispatchAction("set_volume", { volume: 1.5, muted: false });
+  assert.equal(res2.volume, 1.0);
+  assert.equal(fakeVideo.muted, false);
+});
+
+test("supports pause_toggle and pointer_click dispatch", () => {
+  const { fakeWindow, dispatchedEvents, fakeVideo } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  fakeVideo.paused = false;
+  fakeVideo.play = () => { fakeVideo.paused = false; return Promise.resolve(); };
+  assert.equal(fakeWindow.__galnexusDispatchAction("pause_toggle", { paused: true }), true);
+  assert.equal(fakeVideo.paused, true);
+  assert.equal(fakeWindow.__galnexusDispatchAction("pause_toggle", { paused: false }), false);
+  assert.equal(fakeVideo.paused, false);
+
+  const clickRes = fakeWindow.__galnexusDispatchAction("pointer_click", { nx: 0.5, ny: 0.25, rightButton: true });
+  assert.equal(clickRes.button, 2);
+  assert.ok(dispatchedEvents.some((e) => e.type === "contextmenu"));
+});
+
+test("supports set_viewport, set_color_filter, and safe eval_cheat", () => {
+  const { fakeWindow } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  const createdStyles = new Map();
+  fakeWindow.document.getElementById = (id) => createdStyles.get(id) ?? null;
+  fakeWindow.document.createElement = () => {
+    const el = { id: "", textContent: "" };
+    return el;
+  };
+  fakeWindow.document.head.appendChild = (el) => createdStyles.set(el.id, el);
+
+  const vp = fakeWindow.__galnexusDispatchAction("set_viewport", { scale: 0.75, rendering: "pixelated" });
+  assert.equal(vp.scale, 0.75);
+  assert.ok(createdStyles.get("galnexus-viewport-style").textContent.includes("pixelated"));
+
+  const flt = fakeWindow.__galnexusDispatchAction("set_color_filter", { brightness: 0.1, contrast: 1.2, saturation: 1.1 });
+  assert.ok(flt.includes("brightness(1.10)"));
+  assert.ok(createdStyles.get("galnexus-color-filter-style").textContent.includes("contrast(1.20)"));
+
+  assert.equal(fakeWindow.__galnexusDispatchAction("eval_cheat", { code: "21 * 2" }), "42");
+  const errOut = fakeWindow.__galnexusDispatchAction("eval_cheat", { code: "throw new Error('boom')" });
+  assert.ok(errOut.startsWith("ERROR:"));
+});
