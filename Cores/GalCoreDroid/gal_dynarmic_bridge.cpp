@@ -307,8 +307,8 @@ bool gal_dynarmic_a32_run(const GalDynarmicCallbacks *cb,
     }
 
     auto &state = GetState();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    if (!state.enabled) {
+    std::unique_lock<std::mutex> lock(state.mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !state.enabled) {
         return false;
     }
 

@@ -4,7 +4,7 @@
 import pathlib
 import sys
 
-MARKER = "GALNEXUS_HUSK_IOS_PATCHED_V2"
+MARKER = "GALNEXUS_HUSK_IOS_PATCHED_V3"
 
 
 def replace_once(path: pathlib.Path, old: str, new: str, label: str) -> str:
@@ -1155,13 +1155,31 @@ static uint32_t wrap_aa_stop(uint32_t st_h, uint32_t a, uint32_t b, uint32_t c)
 {
     (void)a; (void)b; (void)c;
     int32_t (*fn)(void *) = tl_bionic_find("AAudioStream_requestStop");
-    return fn ? (uint32_t)fn(tl_a32_hostptr(st_h)) : 0;
+    void *st = tl_a32_hostptr(st_h);
+    if (!fn || !st) return 0;
+    int depth = Gdepth;
+    Gdepth = 0;
+    pthread_mutex_unlock(&Glk);
+    int32_t r = fn(st);
+    pthread_mutex_lock(&Glk);
+    Gdepth = depth;
+    return (uint32_t)r;
 }
 static uint32_t wrap_aa_close(uint32_t st_h, uint32_t a, uint32_t b, uint32_t c)
 {
     (void)a; (void)b; (void)c;
     int32_t (*fn)(void *) = tl_bionic_find("AAudioStream_close");
-    return fn ? (uint32_t)fn(tl_a32_hostptr(st_h)) : 0;
+    void *st = tl_a32_hostptr(st_h);
+    if (!fn || !st) return 0;
+    Gaa_cb_va = 0;
+    Gaa_ud_va = 0;
+    int depth = Gdepth;
+    Gdepth = 0;
+    pthread_mutex_unlock(&Glk);
+    int32_t r = fn(st);
+    pthread_mutex_lock(&Glk);
+    Gdepth = depth;
+    return (uint32_t)r;
 }
 static uint32_t wrap_getpid(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
@@ -1481,9 +1499,9 @@ static bool a32_dyn_fallback_cb(void *ctx, uint32_t pc, size_t count,
         dyn_bridge
         + "\nstatic int32_t a32_call_inner(uint32_t pc, uint32_t r0, uint32_t r1, uint32_t r2, uint32_t r3)\n"
         "{\n"
-        "    uint32_t save[16]; uint32_t cpsr = CPU.cpsr;\n"
+        "    a32_cpu save_cpu = CPU;\n"
+        "    uint8_t save_itn = ITn, save_itc = ITcond, save_itm = ITmask;\n"
         "    uint32_t sp = CPU.r[R_SP];\n"
-        "    memcpy(save, CPU.r, sizeof(save));\n"
         "    memset(CPU.r, 0, sizeof(CPU.r));\n"
         "    CPU.r[0] = r0; CPU.r[1] = r1; CPU.r[2] = r2; CPU.r[3] = r3;\n"
         "    CPU.r[R_SP] = (sp >= GHEAP && sp <= GSTACK) ? sp : GSTACK;\n"
@@ -1491,6 +1509,7 @@ static bool a32_dyn_fallback_cb(void *ctx, uint32_t pc, size_t count,
         "    CPU.r[R_PC] = pc & ~1u;\n"
         "    CPU.cpsr = (pc & 1) ? 0x30u : 0x10u;\n"
         "    Gunk = 0;\n"
+        "    ITn = 0;\n"
         "    GalDynarmicCallbacks dcb = {\n"
         "        .gmem = Gmem,\n"
         "        .gcap = Gcap,\n"
@@ -1508,7 +1527,8 @@ static bool a32_dyn_fallback_cb(void *ctx, uint32_t pc, size_t count,
         "        }\n"
         "    }\n"
         "    int32_t r = (int32_t)CPU.r[0];\n"
-        "    memcpy(CPU.r, save, sizeof(save)); CPU.cpsr = cpsr;\n"
+        "    CPU = save_cpu;\n"
+        "    ITn = save_itn; ITcond = save_itc; ITmask = save_itm;\n"
         "    return r;\n"
         "}"
     )

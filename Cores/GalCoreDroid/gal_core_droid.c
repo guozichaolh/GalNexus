@@ -690,7 +690,13 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
             ctx->loaded = true;
             return GAL_OK;
         }
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_unity_stop();
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_ld_reset_session();
     }
 
@@ -708,7 +714,13 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
             ctx->loaded = true;
             return GAL_OK;
         }
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_godot_stop();
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_ld_reset_session();
     }
 
@@ -726,7 +738,13 @@ static gal_result_t gal_droid_load_game(void *core_ctx, const gal_game_launch_pa
             ctx->loaded = true;
             return GAL_OK;
         }
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_na_stop();
+        tl_aaudio_stop_all();
+        tl_opensles_stop_all();
+        tl_sound_stop_all();
         tl_ld_reset_session();
     }
 
@@ -954,6 +972,10 @@ static void gal_droid_teardown(void *core_ctx) {
     ctx->tearing_down = true;
     ctx->loaded = false;
 
+    tl_aaudio_stop_all();
+    tl_opensles_stop_all();
+    tl_sound_stop_all();
+
     if (ctx->mode == DROID_MODE_UNITY) {
         tl_unity_stop();
     } else if (ctx->mode == DROID_MODE_GODOT) {
@@ -961,8 +983,9 @@ static void gal_droid_teardown(void *core_ctx) {
     } else if (ctx->mode == DROID_MODE_NATIVE_ACTIVITY) {
         tl_na_stop();
     }
-    tl_opensles_stop_all();
+
     tl_aaudio_stop_all();
+    tl_opensles_stop_all();
     tl_sound_stop_all();
 
     tl_audio_set_tap(NULL, NULL, false);

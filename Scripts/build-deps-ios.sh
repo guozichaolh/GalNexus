@@ -193,7 +193,7 @@ PY
   rm -f "${tmp_tar}"
 }
 
-# Phase 8B build rev: 1
+# Phase 8B build rev: 2
 fetch_angle_ios() {
   local angle_root="${WORK_DIR}/src/angle-ios"
   if [[ -d "${angle_root}/libEGL.xcframework" && -d "${angle_root}/libGLESv2.xcframework" && -f "${angle_root}/include/EGL/egl.h" ]]; then
@@ -2787,7 +2787,7 @@ build_slice() {
     "${bdir}/win32_c/libgal_win32_c.a" \
     "${rust_target_dir_win32}/${rust_target}/release/libgal_core_win32.a"
 
-  # Phase 8B build rev: 1
+  # Phase 8B build rev: 2
   # 8A + 8B: GalCoreDroid (Leviidev/Husk + azahar-emu/dynarmic A32->ARM64 JIT + MoltenVK v1.4.2 + ANGLE Metal)
   echo "==> Building dynarmic (A32 -> ARM64 JIT) for ${slice_name}"
   local boost_inc="${WORK_DIR}/src/boost_headers"
