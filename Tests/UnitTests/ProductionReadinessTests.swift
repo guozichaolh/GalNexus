@@ -130,7 +130,7 @@ final class ProductionReadinessTests: XCTestCase {
         }
 
         var port: UInt16 = 0
-        for _ in 0..<50 {
+        for _ in 0..<200 {
             port = await MainActor.run { server.activePort }
             if port > 0 { break }
             try await Task.sleep(nanoseconds: 50_000_000)

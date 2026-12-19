@@ -159,7 +159,7 @@ final class EmulatorFeaturesTests: XCTestCase {
           "showFPSOverlay": true,
           "turboButtons": ["btnA"],
           "turboRateHz": 14,
-          "keyMappings": {"btnA": "enter"},
+          "keyMappings": ["btnA", "enter"],
           "leftClusterOffset": {"x": 0, "y": 0},
           "rightClusterOffset": {"x": 0, "y": 0},
           "aspectRatioMode": "fit",
