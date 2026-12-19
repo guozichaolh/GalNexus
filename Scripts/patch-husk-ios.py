@@ -4,7 +4,7 @@
 import pathlib
 import sys
 
-MARKER = "GALNEXUS_HUSK_IOS_PATCHED_V3"
+MARKER = "GALNEXUS_HUSK_IOS_PATCHED_V4"
 
 
 def replace_once(path: pathlib.Path, old: str, new: str, label: str) -> str:
@@ -1277,6 +1277,18 @@ static uint32_t wrap_clock_gettime(uint32_t clk, uint32_t tp32_va, uint32_t a, u
     if s7_old not in txt:
         raise RuntimeError("husk-tl-arm32.c tl_a32_map stub anchor missing")
     txt = txt.replace(s7_old, s7_new, 1)
+
+    s7b_old = (
+        "    /* bx / blx reg */\n"
+        "    if ((insn & 0x0FFFFFF0u) == 0x012FFF10u) {"
+    )
+    s7b_new = (
+        "    /* bx / blx reg (mask bit 5 = 0x20 so both BX 0x012FFF1x and BLX 0x012FFF3x match) */\n"
+        "    if ((insn & 0x0FFFFFD0u) == 0x012FFF10u) {"
+    )
+    if s7b_old not in txt:
+        raise RuntimeError("husk-tl-arm32.c bx/blx reg anchor missing")
+    txt = txt.replace(s7b_old, s7b_new, 1)
 
     s8_old = (
         "    /* svc: Linux syscalls are not implemented; counting them as success reset the\n"
