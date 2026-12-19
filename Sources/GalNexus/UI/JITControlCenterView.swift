@@ -7,8 +7,11 @@ public struct JITControlCenterView: View {
     @EnvironmentObject private var artworkService: AnimeArtworkService
     @EnvironmentObject private var themeManager: AnimeThemeManager
     @EnvironmentObject private var controllerManager: PhysicalControllerManager
+    @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var keyboardBridge: HardwareKeyboardBridge
     @State private var showGallerySheet = false
+    @State private var showStorageSheet = false
+    @State private var syncNote: String?
 
     public init() {}
 
@@ -31,6 +34,9 @@ public struct JITControlCenterView: View {
             .navigationTitle("模拟与二次元设定")
             .sheet(isPresented: $showGallerySheet) {
                 ScreenshotGalleryView()
+            }
+            .sheet(isPresented: $showStorageSheet) {
+                StorageManagerSheet()
             }
         }
     }
@@ -105,7 +111,7 @@ public struct JITControlCenterView: View {
                     .font(AnimeFont.sectionTitle)
                     .foregroundColor(themeManager.accentPrimary)
 
-                HStack(spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 98, maximum: 140), spacing: 8)], spacing: 8) {
                     ForEach(AnimeThemePreset.allCases) { preset in
                         let selected = themeManager.preset == preset
                         Button {
@@ -167,6 +173,33 @@ public struct JITControlCenterView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.skyCyan, AnimeColors.starlightViolet]))
+
+                Button {
+                    showStorageSheet = true
+                } label: {
+                    Label("存储空间管理、缓存清理与全库备份", systemImage: "internaldrive.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.mintEmerald, AnimeColors.skyCyan]))
+
+                Button {
+                    let count = library.applyGlobalDefaultProfileToAllGames()
+                    syncNote = count > 0
+                        ? "已将全局默认配置同步到 \(count) 款游戏"
+                        : "请先在任意游戏的模拟器设置中保存全局默认配置"
+                } label: {
+                    Label("同步全局默认配置至库内全部游戏", systemImage: "bookmark.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(AnimeColors.sakuraPink)
+                .font(AnimeFont.bodyBold)
+
+                if let syncNote {
+                    Text(syncNote)
+                        .font(AnimeFont.badge)
+                        .foregroundColor(AnimeColors.mintEmerald)
+                }
 
                 Text("支持 PS5 DualSense / Xbox / Switch Pro / MFi；游玩时打开快捷栏「设置 / 工具箱」可调自定义分辨率、CAS 锐化、调色、鼠标触控板、虚拟键盘与金手指宏。")
                     .font(AnimeFont.subheadline)

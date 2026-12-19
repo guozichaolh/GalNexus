@@ -335,6 +335,7 @@ public enum GamepadLayoutPreset: String, CaseIterable, Codable, Identifiable {
     case galgameVN
     case rpgClassic
     case actionArcade
+    case oneHandPortrait
 
     public var id: String { rawValue }
 
@@ -343,6 +344,7 @@ public enum GamepadLayoutPreset: String, CaseIterable, Codable, Identifiable {
         case .galgameVN: return "视觉小说 (VN)"
         case .rpgClassic: return "RPG 摇杆经典"
         case .actionArcade: return "动作全键 + 连发"
+        case .oneHandPortrait: return "单手竖屏"
         }
     }
 }
@@ -728,6 +730,12 @@ public struct EmulatorControlProfile: Codable, Hashable {
     public var hookOverlayOpacity: Double
     public var customMacros: [EmulatorMacro]
 
+    // v1.3.0 quality-of-life settings
+    public var preventAutoLock: Bool
+    public var screenDimOverlayOpacity: Double
+    public var showQuickMacroBar: Bool
+    public var leftRightHandSwap: Bool
+
     public init(
         directionalMode: DirectionalInputMode = .analogJoystick,
         joystickDeadzone: Double = 0.22,
@@ -759,7 +767,11 @@ public struct EmulatorControlProfile: Codable, Hashable {
         autoSaveIntervalMinutes: Int = 3,
         hookFontSize: Double = 15.0,
         hookOverlayOpacity: Double = 0.88,
-        customMacros: [EmulatorMacro] = EmulatorMacro.defaultMacros
+        customMacros: [EmulatorMacro] = EmulatorMacro.defaultMacros,
+        preventAutoLock: Bool = true,
+        screenDimOverlayOpacity: Double = 0.0,
+        showQuickMacroBar: Bool = false,
+        leftRightHandSwap: Bool = false
     ) {
         self.directionalMode = directionalMode
         self.joystickDeadzone = joystickDeadzone
@@ -792,6 +804,10 @@ public struct EmulatorControlProfile: Codable, Hashable {
         self.hookFontSize = min(max(hookFontSize, 12.0), 26.0)
         self.hookOverlayOpacity = min(max(hookOverlayOpacity, 0.35), 1.0)
         self.customMacros = customMacros
+        self.preventAutoLock = preventAutoLock
+        self.screenDimOverlayOpacity = min(max(screenDimOverlayOpacity, 0.0), 0.75)
+        self.showQuickMacroBar = showQuickMacroBar
+        self.leftRightHandSwap = leftRightHandSwap
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -826,6 +842,10 @@ public struct EmulatorControlProfile: Codable, Hashable {
         case hookFontSize
         case hookOverlayOpacity
         case customMacros
+        case preventAutoLock
+        case screenDimOverlayOpacity
+        case showQuickMacroBar
+        case leftRightHandSwap
     }
 
     public init(from decoder: Decoder) throws {
@@ -864,6 +884,10 @@ public struct EmulatorControlProfile: Codable, Hashable {
         self.hookFontSize = min(max(try c.decodeIfPresent(Double.self, forKey: .hookFontSize) ?? 15.0, 12.0), 26.0)
         self.hookOverlayOpacity = min(max(try c.decodeIfPresent(Double.self, forKey: .hookOverlayOpacity) ?? 0.88, 0.35), 1.0)
         self.customMacros = try c.decodeIfPresent([EmulatorMacro].self, forKey: .customMacros) ?? EmulatorMacro.defaultMacros
+        self.preventAutoLock = try c.decodeIfPresent(Bool.self, forKey: .preventAutoLock) ?? true
+        self.screenDimOverlayOpacity = min(max(try c.decodeIfPresent(Double.self, forKey: .screenDimOverlayOpacity) ?? 0.0, 0.0), 0.75)
+        self.showQuickMacroBar = try c.decodeIfPresent(Bool.self, forKey: .showQuickMacroBar) ?? false
+        self.leftRightHandSwap = try c.decodeIfPresent(Bool.self, forKey: .leftRightHandSwap) ?? false
     }
 
     public func resolvedViewportDimensions() -> (width: UInt32, height: UInt32) {
@@ -955,6 +979,21 @@ public struct EmulatorControlProfile: Codable, Hashable {
                 turboButtons: [.btnA, .btnX],
                 turboRateHz: 15.0,
                 keyMappings: defaultArcadeMappings
+            )
+        case .oneHandPortrait:
+            return EmulatorControlProfile(
+                directionalMode: .dpad,
+                joystickDeadzone: 0.24,
+                overlayOpacity: 0.70,
+                overlayScale: 0.86,
+                hapticFeedbackEnabled: true,
+                showShoulderButtons: false,
+                turboButtons: [],
+                turboRateHz: 10.0,
+                keyMappings: defaultVNMappings,
+                leftClusterOffset: CGPointCodable(x: 10, y: -12),
+                rightClusterOffset: CGPointCodable(x: 8, y: -12),
+                showQuickMacroBar: true
             )
         }
     }

@@ -5,6 +5,7 @@ public struct AnimeGamepadOverlay: View {
     @Binding public var profile: EmulatorControlProfile
     @Binding public var isEditingLayout: Bool
     public let callbacks: EmulatorControlCallbacks
+    public let onExecuteMacro: ((EmulatorMacro) -> Void)?
 
     @State private var leftDragDelta: CGSize = .zero
     @State private var rightDragDelta: CGSize = .zero
@@ -12,11 +13,13 @@ public struct AnimeGamepadOverlay: View {
     public init(
         profile: Binding<EmulatorControlProfile>,
         isEditingLayout: Binding<Bool>,
-        callbacks: EmulatorControlCallbacks
+        callbacks: EmulatorControlCallbacks,
+        onExecuteMacro: ((EmulatorMacro) -> Void)? = nil
     ) {
         self._profile = profile
         self._isEditingLayout = isEditingLayout
         self.callbacks = callbacks
+        self.onExecuteMacro = onExecuteMacro
     }
 
     public var body: some View {
@@ -32,15 +35,42 @@ public struct AnimeGamepadOverlay: View {
 
                 Spacer()
 
+                if profile.showQuickMacroBar && !profile.customMacros.isEmpty && !isEditingLayout {
+                    HStack {
+                        Spacer()
+                        VStack(spacing: 6) {
+                            ForEach(profile.customMacros.prefix(4)) { macro in
+                                Button {
+                                    if profile.hapticFeedbackEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    onExecuteMacro?(macro)
+                                } label: {
+                                    Text(macro.name)
+                                        .font(AnimeFont.badge)
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(AnimeColors.cardSurface.opacity(0.88), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(AnimeColors.amberStar.opacity(0.6), lineWidth: 1))
+                                }
+                            }
+                        }
+                        .padding(.trailing, 14)
+                    }
+                }
+
                 if profile.showShoulderButtons {
+                    let leftShoulderControl: GamepadControlID = profile.leftRightHandSwap ? .btnR : .btnL
+                    let rightShoulderControl: GamepadControlID = profile.leftRightHandSwap ? .btnL : .btnR
                     HStack {
                         AnimeMappedKeyButton(
-                            control: .btnL,
-                            binding: profile.binding(for: .btnL),
+                            control: leftShoulderControl,
+                            binding: profile.binding(for: leftShoulderControl),
                             width: 82,
                             height: 40,
                             isCapsule: true,
-                            turboEnabled: profile.turboButtons.contains(.btnL),
+                            turboEnabled: profile.turboButtons.contains(leftShoulderControl),
                             turboRateHz: profile.turboRateHz,
                             hapticEnabled: profile.hapticFeedbackEnabled,
                             isEditing: isEditingLayout,
@@ -48,12 +78,12 @@ public struct AnimeGamepadOverlay: View {
                         )
                         Spacer()
                         AnimeMappedKeyButton(
-                            control: .btnR,
-                            binding: profile.binding(for: .btnR),
+                            control: rightShoulderControl,
+                            binding: profile.binding(for: rightShoulderControl),
                             width: 82,
                             height: 40,
                             isCapsule: true,
-                            turboEnabled: profile.turboButtons.contains(.btnR),
+                            turboEnabled: profile.turboButtons.contains(rightShoulderControl),
                             turboRateHz: profile.turboRateHz,
                             hapticEnabled: profile.hapticFeedbackEnabled,
                             isEditing: isEditingLayout,
@@ -63,14 +93,28 @@ public struct AnimeGamepadOverlay: View {
                     .padding(.horizontal, 22)
                 }
 
+                let leftCluster = leftDirectionalCluster
+                    .scaleEffect(profile.overlayScale)
+                    .offset(
+                        x: profile.leftClusterOffset.x + leftDragDelta.width,
+                        y: profile.leftClusterOffset.y + leftDragDelta.height
+                    )
+                    .gesture(isEditingLayout ? leftDragGesture : nil)
+
+                let rightCluster = rightActionCluster
+                    .scaleEffect(profile.overlayScale)
+                    .offset(
+                        x: profile.rightClusterOffset.x + rightDragDelta.width,
+                        y: profile.rightClusterOffset.y + rightDragDelta.height
+                    )
+                    .gesture(isEditingLayout ? rightDragGesture : nil)
+
                 HStack(alignment: .bottom) {
-                    leftDirectionalCluster
-                        .scaleEffect(profile.overlayScale)
-                        .offset(
-                            x: profile.leftClusterOffset.x + leftDragDelta.width,
-                            y: profile.leftClusterOffset.y + leftDragDelta.height
-                        )
-                        .gesture(isEditingLayout ? leftDragGesture : nil)
+                    if profile.leftRightHandSwap {
+                        rightCluster
+                    } else {
+                        leftCluster
+                    }
 
                     Spacer()
 
@@ -106,13 +150,11 @@ public struct AnimeGamepadOverlay: View {
 
                     Spacer()
 
-                    rightActionCluster
-                        .scaleEffect(profile.overlayScale)
-                        .offset(
-                            x: profile.rightClusterOffset.x + rightDragDelta.width,
-                            y: profile.rightClusterOffset.y + rightDragDelta.height
-                        )
-                        .gesture(isEditingLayout ? rightDragGesture : nil)
+                    if profile.leftRightHandSwap {
+                        leftCluster
+                    } else {
+                        rightCluster
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 18)

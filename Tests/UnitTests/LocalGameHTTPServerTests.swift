@@ -62,4 +62,66 @@ final class LocalGameHTTPServerTests: XCTestCase {
         let storageText = String(data: getStorageData, encoding: .utf8) ?? ""
         XCTAssertTrue(storageText.contains("chapter3"))
     }
+
+    func testETag304NotModifiedAndMediaCacheHeaders() async throws {
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: gameDir.appendingPathComponent("Assets/cover.png"))
+        let baseURL = try await server.start()
+
+        let (_, htmlResp) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("index.html"))
+        let httpHTML = try XCTUnwrap(htmlResp as? HTTPURLResponse)
+        XCTAssertEqual(httpHTML.statusCode, 200)
+        XCTAssertEqual(httpHTML.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
+
+        let (_, pngResp) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("Assets/cover.png"))
+        let httpPNG = try XCTUnwrap(pngResp as? HTTPURLResponse)
+        XCTAssertEqual(httpPNG.statusCode, 200)
+        XCTAssertEqual(httpPNG.value(forHTTPHeaderField: "Cache-Control"), "private, max-age=3600")
+        let etag = try XCTUnwrap(httpPNG.value(forHTTPHeaderField: "ETag"))
+        XCTAssertFalse(etag.isEmpty)
+
+        var condReq = URLRequest(url: baseURL.appendingPathComponent("Assets/cover.png"))
+        condReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        let (notModData, notModResp) = try await URLSession.shared.data(for: condReq)
+        let http304 = try XCTUnwrap(notModResp as? HTTPURLResponse)
+        XCTAssertEqual(http304.statusCode, 304)
+        XCTAssertTrue(notModData.isEmpty)
+    }
+
+    func testSandboxedNWFSExtendedRenameAppendCopyAndRmdir() async throws {
+        let baseURL = try await server.start()
+
+        func postFS(_ payload: [String: Any]) async throws -> (Int, [String: Any]) {
+            var req = URLRequest(url: baseURL.appendingPathComponent("__galnexus__/api/fs"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            return (code, json)
+        }
+
+        let (c1, r1) = try await postFS(["op": "writeFile", "path": "save/log.txt", "data": "hello ", "encoding": "utf8"])
+        XCTAssertEqual(c1, 200); XCTAssertEqual(r1["ok"] as? Bool, true)
+
+        let (c2, r2) = try await postFS(["op": "appendFile", "path": "save/log.txt", "data": "world", "encoding": "utf8"])
+        XCTAssertEqual(c2, 200); XCTAssertEqual(r2["ok"] as? Bool, true)
+
+        let (c3, r3) = try await postFS(["op": "copyFile", "path": "save/log.txt", "destPath": "save/copy.txt"])
+        XCTAssertEqual(c3, 200); XCTAssertEqual(r3["ok"] as? Bool, true)
+
+        let (c4, r4) = try await postFS(["op": "rename", "path": "save/copy.txt", "destPath": "save/moved.txt"])
+        XCTAssertEqual(c4, 200); XCTAssertEqual(r4["ok"] as? Bool, true)
+
+        let (_, readRes) = try await postFS(["op": "readFile", "path": "save/moved.txt", "encoding": "utf8"])
+        XCTAssertEqual(readRes["data"] as? String, "hello world")
+
+        let (cBad, _) = try await postFS(["op": "rename", "path": "save/moved.txt", "destPath": "../escape.txt"])
+        XCTAssertEqual(cBad, 403)
+
+        let (cDel, _) = try await postFS(["op": "rmdir", "path": "save"])
+        XCTAssertEqual(cDel, 200)
+        let (_, existsRes) = try await postFS(["op": "exists", "path": "save/moved.txt"])
+        XCTAssertEqual(existsRes["exists"] as? Bool, false)
+    }
 }

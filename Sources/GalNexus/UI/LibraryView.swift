@@ -11,6 +11,7 @@ public struct LibraryView: View {
 
     @State private var searchText: String = ""
     @State private var filterCamp: EngineCamp? = nil
+    @State private var favoritesOnly: Bool = false
     @State private var activePlayGame: GameEntry?
     @State private var editingGame: GameEntry?
     @State private var showGallerySheet = false
@@ -25,17 +26,22 @@ public struct LibraryView: View {
     }
 
     private var filteredGames: [GameEntry] {
-        library.games.filter { game in
+        let matched = library.games.filter { game in
+            if favoritesOnly && !game.isFavorite {
+                return false
+            }
             if let filterCamp, game.effectiveEngine.camp != filterCamp {
                 return false
             }
             if !searchText.isEmpty {
                 let q = searchText.lowercased()
                 return game.title.lowercased().contains(q) ||
-                       game.effectiveEngine.displayName.lowercased().contains(q)
+                       game.effectiveEngine.displayName.lowercased().contains(q) ||
+                       game.tags.contains(where: { $0.lowercased().contains(q) })
             }
             return true
         }
+        return library.sortedGames(from: matched)
     }
 
     public var body: some View {
@@ -46,6 +52,9 @@ public struct LibraryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         animeHeroBanner
+                        if let recent = library.mostRecentlyPlayedGame, searchText.isEmpty, filterCamp == nil, !favoritesOnly {
+                            continuePlayingBanner(recent)
+                        }
                         campFilterStrip
 
                         if filteredGames.isEmpty {
@@ -63,6 +72,11 @@ public struct LibraryView: View {
                                             activePlayGame = game
                                         } label: {
                                             Label("启动游戏", systemImage: "play.fill")
+                                        }
+                                        Button {
+                                            library.toggleFavorite(id: game.id)
+                                        } label: {
+                                            Label(game.isFavorite ? "取消收藏" : "加入收藏", systemImage: game.isFavorite ? "star.slash" : "star.fill")
                                         }
                                         Button {
                                             editingGame = game
@@ -115,6 +129,17 @@ public struct LibraryView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
+                        Menu {
+                            Picker("排序方式", selection: $library.sortOption) {
+                                ForEach(GameLibrarySortOption.allCases) { opt in
+                                    Text(opt.displayName).tag(opt)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down.circle.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(AnimeColors.starlightViolet)
+                        }
                         Button {
                             showGallerySheet = true
                         } label: {
@@ -237,10 +262,64 @@ public struct LibraryView: View {
         .padding(.horizontal, 16)
     }
 
+    private func continuePlayingBanner(_ game: GameEntry) -> some View {
+        AnimeGlassCard(padding: 12, borderColors: themeManager.preset.cardBorderColors) {
+            HStack(spacing: 12) {
+                AnimeCoverArtworkView(game: game)
+                    .frame(width: 78, height: 58)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("继续游玩")
+                        .font(AnimeFont.badge)
+                        .foregroundColor(themeManager.accentPrimary)
+                    Text(game.title)
+                        .font(AnimeFont.cardTitle)
+                        .foregroundColor(AnimeColors.textPrimary)
+                        .lineLimit(1)
+                    Text("\(game.effectiveEngine.shortBadge) · 已玩 \(game.formattedPlayTime)")
+                        .font(AnimeFont.badge)
+                        .foregroundColor(AnimeColors.textSecondary)
+                }
+                Spacer()
+                Button {
+                    activePlayGame = game
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            LinearGradient(colors: themeManager.preset.buttonGradient, startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Circle()
+                        )
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
     private var campFilterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 filterChip(title: "全部 (\(library.games.count))", camp: nil)
+                Button {
+                    favoritesOnly.toggle()
+                } label: {
+                    Label("收藏", systemImage: favoritesOnly ? "star.fill" : "star")
+                        .font(AnimeFont.badge)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            favoritesOnly
+                                ? AnyShapeStyle(LinearGradient(colors: [AnimeColors.amberStar, AnimeColors.sakuraPink], startPoint: .leading, endPoint: .trailing))
+                                : AnyShapeStyle(AnimeColors.pillSurface),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(favoritesOnly ? Color.white.opacity(0.5) : AnimeColors.amberStar.opacity(0.4), lineWidth: 1)
+                        )
+                        .foregroundColor(AnimeColors.textPrimary)
+                }
                 filterChip(title: "阵营 A · Web", camp: .campA)
                 filterChip(title: "阵营 B · 开源", camp: .campB)
                 filterChip(title: "阵营 C · 经典", camp: .campC)
@@ -317,13 +396,20 @@ private struct AnimeGameGridCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .onTapGesture(perform: onPlay)
 
-                Text(game.title)
-                    .font(AnimeFont.cardTitle)
-                    .foregroundColor(AnimeColors.textPrimary)
-                    .lineLimit(2)
-                    .frame(minHeight: 44, alignment: .topLeading)
+                HStack(spacing: 6) {
+                    if game.isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(AnimeColors.amberStar)
+                    }
+                    Text(game.title)
+                        .font(AnimeFont.cardTitle)
+                        .foregroundColor(AnimeColors.textPrimary)
+                        .lineLimit(2)
+                }
+                .frame(minHeight: 44, alignment: .topLeading)
 
-                Text(game.effectiveEngine.displayName)
+                Text(game.totalPlayTimeSeconds >= 1 ? "\(game.effectiveEngine.displayName) · \(game.formattedPlayTime)" : game.effectiveEngine.displayName)
                     .font(AnimeFont.badge)
                     .foregroundColor(AnimeColors.textSecondary)
                     .lineLimit(1)

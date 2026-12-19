@@ -239,4 +239,133 @@ final class EmulatorFeaturesTests: XCTestCase {
         let unwrapped = ArchiveImportService.unwrapSingleNestedDirectory(from: base, maxDepth: 3, fm: fm)
         XCTAssertEqual(unwrapped.lastPathComponent, "Inner")
     }
+
+    func testV120LegacyProfileMigrationToV130Defaults() throws {
+        let v120JSON = """
+        {
+          "directionalMode": "analogJoystick",
+          "resolutionPreset": "r720p",
+          "scalingFilter": "sharpCAS",
+          "frameRateCap": 60,
+          "smartIdlePowerSaver": true
+        }
+        """
+        let decoded = try JSONDecoder().decode(EmulatorControlProfile.self, from: Data(v120JSON.utf8))
+        XCTAssertEqual(decoded.scalingFilter, .sharpCAS)
+        XCTAssertTrue(decoded.preventAutoLock)
+        XCTAssertEqual(decoded.screenDimOverlayOpacity, 0.0, accuracy: 0.001)
+        XCTAssertFalse(decoded.showQuickMacroBar)
+        XCTAssertFalse(decoded.leftRightHandSwap)
+
+        let oneHand = EmulatorControlProfile.preset(.oneHandPortrait)
+        XCTAssertTrue(oneHand.showQuickMacroBar)
+        XCTAssertFalse(oneHand.showShoulderButtons)
+    }
+
+    @MainActor
+    func testGameEntryLegacyMigrationFavoritesPlaytimeAndSort() throws {
+        let legacyJSON = """
+        {
+          "id": "20000000-0000-0000-0000-000000000001",
+          "title": "Legacy VN",
+          "detectedEngine": "tyranoscript",
+          "storageMode": "localSandbox"
+        }
+        """
+        let entry = try JSONDecoder().decode(GameEntry.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(entry.isFavorite)
+        XCTAssertEqual(entry.totalPlayTimeSeconds, 0)
+        XCTAssertEqual(entry.formattedPlayTime, "未游玩")
+        XCTAssertTrue(entry.tags.isEmpty)
+        XCTAssertEqual(entry.userNotes, "")
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gal-lib-v130-\(UUID().uuidString)", isDirectory: true)
+        let suite = "io.galnexus.test.lib.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: tmp)
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        let store = GameLibraryStore(baseDirectory: tmp, defaults: defaults)
+        let det = EngineDetectionResult(engine: .tyranoscript, confidence: 1.0, evidence: ["test"])
+        let g1 = store.registerSandboxGame(title: "Alpha", folderName: "a", detection: det)
+        let g2 = store.registerSandboxGame(title: "Beta", folderName: "b", detection: det)
+
+        store.toggleFavorite(id: g1.id)
+        store.recordPlayDuration(id: g2.id, seconds: 7200)
+        XCTAssertTrue(store.games.first(where: { $0.id == g1.id })!.isFavorite)
+        XCTAssertEqual(store.games.first(where: { $0.id == g2.id })!.formattedPlayTime, "2.0 小时")
+
+        store.sortOption = .favoritesFirst
+        XCTAssertEqual(store.sortedGames().first?.id, g1.id)
+        store.sortOption = .playTime
+        XCTAssertEqual(store.sortedGames().first?.id, g2.id)
+
+        XCTAssertNotNil(store.exportLibraryBackupJSON())
+    }
+
+    @MainActor
+    func testGlobalDefaultProfilePersistenceAndBatchApply() {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gal-defprof-\(UUID().uuidString)", isDirectory: true)
+        let suite = "io.galnexus.test.def.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: tmp)
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        let store = GameLibraryStore(baseDirectory: tmp, defaults: defaults)
+        var global = EmulatorControlProfile()
+        global.resolutionPreset = .r1080p
+        global.scalingFilter = .sharpCAS
+        global.screenDimOverlayOpacity = 0.25
+        store.saveGlobalDefaultEmulatorProfile(global)
+
+        let det = EngineDetectionResult(engine: .webgal, confidence: 1.0, evidence: ["test"])
+        let imported = store.registerSandboxGame(title: "NewGame", folderName: "ng", detection: det)
+        XCTAssertEqual(imported.gestureProfile.emulatorProfile.resolutionPreset, .r1080p)
+        XCTAssertEqual(imported.gestureProfile.emulatorProfile.scalingFilter, .sharpCAS)
+
+        global.frameRateCap = .fps30
+        store.saveGlobalDefaultEmulatorProfile(global)
+        XCTAssertEqual(store.applyGlobalDefaultProfileToAllGames(), 1)
+        XCTAssertEqual(store.games.first?.gestureProfile.emulatorProfile.frameRateCap, .fps30)
+    }
+
+    func testWebSaveStoreUndoOverwriteBackupRestore() {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gal-undo-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = WebSavePersistenceStore(saveDirectory: tmp)
+        store.setLocalStorageItem(key: "route", value: "true_end")
+        XCTAssertTrue(store.saveSlotSnapshot(slot: 1))
+        XCTAssertFalse(store.canUndoSlotOverwrite(slot: 1))
+
+        store.setLocalStorageItem(key: "route", value: "bad_end")
+        XCTAssertTrue(store.saveSlotSnapshot(slot: 1))
+        XCTAssertTrue(store.canUndoSlotOverwrite(slot: 1))
+
+        XCTAssertTrue(store.undoSlotOverwrite(slot: 1))
+        XCTAssertFalse(store.canUndoSlotOverwrite(slot: 1))
+        XCTAssertTrue(store.loadSlotSnapshot(slot: 1))
+        XCTAssertEqual(store.snapshotLocalStorage()["route"], "true_end")
+    }
+
+    @MainActor
+    func testAllFiveAnimeThemePresetsPersistence() {
+        let suiteName = "io.galnexus.test.theme5.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed creating isolated UserDefaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(AnimeThemePreset.allCases.count, 5)
+        let mgr = AnimeThemeManager(defaults: defaults)
+        mgr.preset = .moonlightSnow
+        XCTAssertEqual(AnimeThemeManager(defaults: defaults).preset, .moonlightSnow)
+        mgr.preset = .matchaGarden
+        XCTAssertEqual(AnimeThemeManager(defaults: defaults).preset, .matchaGarden)
+    }
 }

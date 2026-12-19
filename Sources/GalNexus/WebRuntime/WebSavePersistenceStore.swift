@@ -172,10 +172,39 @@ public final class WebSavePersistenceStore: @unchecked Sendable {
         storageDirectory.appendingPathComponent("slot_\(slot).png")
     }
 
+    public func slotBackupFileURL(for slot: Int) -> URL {
+        storageDirectory.appendingPathComponent("slot_\(slot).json.bak")
+    }
+
+    public func canUndoSlotOverwrite(slot: Int) -> Bool {
+        guard slot >= 0 && slot != EmulatorControlProfile.autoSaveSlotID else { return false }
+        return FileManager.default.fileExists(atPath: slotBackupFileURL(for: slot).path)
+    }
+
+    @discardableResult
+    public func undoSlotOverwrite(slot: Int) -> Bool {
+        queue.sync {
+            let bakURL = slotBackupFileURL(for: slot)
+            let slotURL = slotFileURL(for: slot)
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: bakURL.path) else { return false }
+            do {
+                if fm.fileExists(atPath: slotURL.path) {
+                    try fm.removeItem(at: slotURL)
+                }
+                try fm.moveItem(at: bakURL, to: slotURL)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
     @discardableResult
     public func saveSlotSnapshot(slot: Int) -> Bool {
         queue.sync {
-            try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+            let fm = FileManager.default
+            try? fm.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
             let payload: [String: Any] = [
                 "localStorage": localStorageItems,
                 "indexedDB": indexedDBStores
@@ -184,8 +213,14 @@ public final class WebSavePersistenceStore: @unchecked Sendable {
                   let data = try? JSONSerialization.data(withJSONObject: payload, options: []) else {
                 return false
             }
+            let targetURL = slotFileURL(for: slot)
+            if slot >= 0 && slot != EmulatorControlProfile.autoSaveSlotID && fm.fileExists(atPath: targetURL.path) {
+                let bakURL = slotBackupFileURL(for: slot)
+                try? fm.removeItem(at: bakURL)
+                try? fm.copyItem(at: targetURL, to: bakURL)
+            }
             do {
-                try data.write(to: slotFileURL(for: slot), options: .atomic)
+                try data.write(to: targetURL, options: .atomic)
                 return true
             } catch {
                 return false

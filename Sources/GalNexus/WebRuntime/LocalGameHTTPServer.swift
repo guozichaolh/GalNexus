@@ -354,14 +354,32 @@ public final class LocalGameHTTPServer {
         }
 
         let mime = Self.mimeType(for: fileURL.pathExtension)
+        let modDate = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let mtimeMs = Int64((modDate * 1000.0).rounded())
+        let etag = "\"\(totalSize)-\(mtimeMs)\""
+        let isCacheableMedia = Self.isStaticCacheableExtension(fileURL.pathExtension)
         var status = "200 OK"
         var startOffset: Int64 = 0
         var endOffset: Int64 = max(0, totalSize - 1)
         var extraHeaders: [String: String] = [
             "Accept-Ranges": "bytes",
             "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-cache"
+            "ETag": etag,
+            "Cache-Control": isCacheableMedia ? "private, max-age=3600" : "no-cache"
         ]
+
+        if req.headers["range"] == nil,
+           let ifNoneMatch = req.headers["if-none-match"],
+           ifNoneMatch.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }).contains(etag) {
+            sendSimpleResponse(
+                conn,
+                status: "304 Not Modified",
+                contentType: mime,
+                extraHeaders: extraHeaders,
+                body: Data()
+            )
+            return
+        }
 
         if let rangeHeader = req.headers["range"], totalSize > 0,
            let parsedRange = Self.parseByteRange(rangeHeader, totalSize: totalSize) {
@@ -407,7 +425,7 @@ public final class LocalGameHTTPServer {
             return
         }
 
-        let chunkSize = 65536
+        let chunkSize = 262144
         var remaining = contentLength
 
         func streamNextChunk() {
@@ -573,6 +591,65 @@ public final class LocalGameHTTPServer {
             }
             return ("200 OK", jsonData(["ok": true]))
 
+        case "rmdir":
+            if overlayURL.path != nwfsRoot.path && fm.fileExists(atPath: overlayURL.path) {
+                try? fm.removeItem(at: overlayURL)
+            }
+            return ("200 OK", jsonData(["ok": true]))
+
+        case "appendFile":
+            let enc = (obj["encoding"] as? String ?? "utf8").lowercased()
+            let strData = obj["data"] as? String ?? ""
+            let appendBytes: Data
+            if enc == "base64", let decoded = Data(base64Encoded: strData) {
+                appendBytes = decoded
+            } else {
+                appendBytes = Data(strData.utf8)
+            }
+            do {
+                try fm.createDirectory(at: overlayURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                var merged = Data()
+                if let readURL = resolvedReadURL, let existing = try? Data(contentsOf: readURL) {
+                    merged.append(existing)
+                }
+                merged.append(appendBytes)
+                try merged.write(to: overlayURL, options: .atomic)
+                return ("200 OK", jsonData(["ok": true]))
+            } catch {
+                return ("500 Internal Server Error", jsonData(["ok": false, "error": error.localizedDescription]))
+            }
+
+        case "rename", "copyFile":
+            let destRaw = (obj["destPath"] as? String ?? "").replacingOccurrences(of: "\\", with: "/")
+            if destRaw.isEmpty || Self.containsPathTraversal(destRaw) {
+                return ("403 Forbidden", jsonData(["ok": false, "error": "invalid_dest_path"]))
+            }
+            let destParts = destRaw.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." }
+            let destOverlayURL = destParts.reduce(nwfsRoot) { $0.appendingPathComponent($1) }.standardizedFileURL
+            guard destOverlayURL.path == nwfsRoot.path || destOverlayURL.path.hasPrefix(nwfsRoot.path + "/") else {
+                return ("403 Forbidden", jsonData(["ok": false, "error": "outside_sandbox"]))
+            }
+            guard let srcURL = resolvedReadURL, fm.fileExists(atPath: srcURL.path) else {
+                return ("200 OK", jsonData(["ok": false, "error": "enoent"]))
+            }
+            do {
+                try fm.createDirectory(at: destOverlayURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: destOverlayURL.path) {
+                    try fm.removeItem(at: destOverlayURL)
+                }
+                if op == "rename", srcURL.path.hasPrefix(nwfsRoot.path + "/") {
+                    try fm.moveItem(at: srcURL, to: destOverlayURL)
+                } else {
+                    try fm.copyItem(at: srcURL, to: destOverlayURL)
+                    if op == "rename", fm.fileExists(atPath: overlayURL.path) {
+                        try? fm.removeItem(at: overlayURL)
+                    }
+                }
+                return ("200 OK", jsonData(["ok": true]))
+            } catch {
+                return ("500 Internal Server Error", jsonData(["ok": false, "error": error.localizedDescription]))
+            }
+
         default:
             return ("400 Bad Request", jsonData(["ok": false, "error": "unsupported_op"]))
         }
@@ -597,16 +674,30 @@ public final class LocalGameHTTPServer {
         })
     }
 
+    public static func isStaticCacheableExtension(_ fileExtension: String) -> Bool {
+        switch fileExtension.lowercased() {
+        case "png", "jpg", "jpeg", "webp", "avif", "gif", "svg", "bmp",
+             "mp3", "ogg", "oga", "opus", "m4a", "wav", "flac", "aac",
+             "mp4", "m4v", "webm", "ogv", "mpeg", "mpg", "mkv",
+             "ttf", "otf", "woff", "woff2", "ttc",
+             "rpgmvp", "rpgmvm", "rpgmvo", "png_", "ogg_", "m4a_":
+            return true
+        default:
+            return false
+        }
+    }
+
     public static func mimeType(for fileExtension: String) -> String {
         switch fileExtension.lowercased() {
         case "html", "htm": return "text/html; charset=utf-8"
-        case "js", "mjs": return "application/javascript; charset=utf-8"
+        case "js", "mjs", "cjs": return "application/javascript; charset=utf-8"
         case "css": return "text/css; charset=utf-8"
         case "json": return "application/json; charset=utf-8"
         case "wasm": return "application/wasm"
         case "png": return "image/png"
         case "jpg", "jpeg": return "image/jpeg"
         case "webp": return "image/webp"
+        case "avif": return "image/avif"
         case "gif": return "image/gif"
         case "svg": return "image/svg+xml"
         case "bmp": return "image/bmp"
@@ -615,15 +706,19 @@ public final class LocalGameHTTPServer {
         case "opus": return "audio/opus"
         case "m4a": return "audio/mp4"
         case "wav": return "audio/wav"
+        case "flac": return "audio/flac"
+        case "aac": return "audio/aac"
         case "mp4", "m4v": return "video/mp4"
         case "webm": return "video/webm"
         case "ogv": return "video/ogg"
+        case "mpeg", "mpg": return "video/mpeg"
+        case "mkv": return "video/x-matroska"
         case "ttf": return "font/ttf"
         case "otf": return "font/otf"
         case "woff": return "font/woff"
         case "woff2": return "font/woff2"
         case "ttc": return "font/collection"
-        case "txt", "ks", "tjs", "scn", "csv": return "text/plain; charset=utf-8"
+        case "txt", "ks", "tjs", "scn", "csv", "glsl", "vert", "frag": return "text/plain; charset=utf-8"
         case "xml": return "application/xml; charset=utf-8"
         case "rpgmvp", "rpgmvm", "rpgmvo", "png_", "ogg_", "m4a_": return "application/octet-stream"
         default: return "application/octet-stream"

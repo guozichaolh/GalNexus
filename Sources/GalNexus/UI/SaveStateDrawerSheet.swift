@@ -48,6 +48,8 @@ public struct SaveStateDrawerSheet: View {
     public let onDeleteSlot: (Int) -> Void
     public let onExportSlotURL: ((Int) -> URL?)?
     public let onImportSlotURL: ((URL, Int) -> Bool)?
+    public let canUndoSlot: ((Int) -> Bool)?
+    public let onUndoSlot: ((Int) -> Void)?
 
     @State private var slots: [SaveStateSlotInfo] = []
     @State private var exportItem: ExportableSaveFile?
@@ -65,7 +67,9 @@ public struct SaveStateDrawerSheet: View {
         onLoadSlot: @escaping (Int) -> Void,
         onDeleteSlot: @escaping (Int) -> Void,
         onExportSlotURL: ((Int) -> URL?)? = nil,
-        onImportSlotURL: ((URL, Int) -> Bool)? = nil
+        onImportSlotURL: ((URL, Int) -> Bool)? = nil,
+        canUndoSlot: ((Int) -> Bool)? = nil,
+        onUndoSlot: ((Int) -> Void)? = nil
     ) {
         self.title = title
         self.slotsProvider = slotsProvider
@@ -74,6 +78,8 @@ public struct SaveStateDrawerSheet: View {
         self.onDeleteSlot = onDeleteSlot
         self.onExportSlotURL = onExportSlotURL
         self.onImportSlotURL = onImportSlotURL
+        self.canUndoSlot = canUndoSlot
+        self.onUndoSlot = onUndoSlot
     }
 
     public var body: some View {
@@ -153,6 +159,17 @@ public struct SaveStateDrawerSheet: View {
                                     }
 
                                     if item.exists {
+                                        if let canUndoSlot, let onUndoSlot, canUndoSlot(item.slot) {
+                                            Button {
+                                                onUndoSlot(item.slot)
+                                                refreshSlots()
+                                            } label: {
+                                                Label("撤销上次覆盖", systemImage: "arrow.uturn.backward.circle")
+                                                    .font(AnimeFont.badge)
+                                                    .frame(maxWidth: .infinity)
+                                            }
+                                            .tint(AnimeColors.starlightViolet)
+                                        }
                                         HStack(spacing: 8) {
                                             if let onExportSlotURL, let fileURL = onExportSlotURL(item.slot) {
                                                 Button {

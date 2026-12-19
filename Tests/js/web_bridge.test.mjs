@@ -369,3 +369,68 @@ test("supports set_viewport, set_color_filter, and safe eval_cheat", () => {
   const errOut = fakeWindow.__galnexusDispatchAction("eval_cheat", { code: "throw new Error('boom')" });
   assert.ok(errOut.startsWith("ERROR:"));
 });
+
+test("supports extended NW.js fs renameSync, appendFileSync, copyFileSync, and rmSync", () => {
+  const { fakeWindow } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  const ops = [];
+  fakeWindow.XMLHttpRequest = class MockXHR {
+    open() { this.status = 200; }
+    setRequestHeader() {}
+    send(bodyText) {
+      const req = JSON.parse(bodyText);
+      ops.push(req);
+      this.responseText = JSON.stringify({ ok: true });
+    }
+  };
+  const nodeFS = fakeWindow.require("fs");
+  nodeFS.appendFileSync("/__galnexus_root__/save/log.txt", "line2", "utf8");
+  nodeFS.copyFileSync("/__galnexus_root__/save/log.txt", "/__galnexus_root__/save/bak.txt");
+  nodeFS.renameSync("/__galnexus_root__/save/bak.txt", "/__galnexus_root__/save/final.txt");
+  nodeFS.rmSync("/__galnexus_root__/save");
+
+  assert.equal(ops[0].op, "appendFile");
+  assert.equal(ops[1].op, "copyFile");
+  assert.equal(ops[1].destPath, "save/bak.txt");
+  assert.equal(ops[2].op, "rename");
+  assert.equal(ops[2].destPath, "save/final.txt");
+  assert.equal(ops[3].op, "rmdir");
+});
+
+test("syncs Web Audio master GainNode with set_volume and mute toggle", () => {
+  const { fakeWindow } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  let connectedDest = false;
+  const fakeGain = { gain: { value: 1.0 }, connect(dest) { connectedDest = Boolean(dest); } };
+  fakeWindow.AudioContext = function RichAudioCtx() {
+    this.state = "suspended";
+    this.destination = { id: "dest" };
+    this.createGain = () => fakeGain;
+    this.resume = async () => { this.state = "running"; };
+  };
+  // Re-run bridge in clean context with createGain support
+  const ctxEnv = {
+    __GALNEXUS_BOOT__: { localStorageSnapshot: {}, indexedDBSnapshot: {}, fontCSS: "", textHookEnabled: false },
+    AudioContext: fakeWindow.AudioContext,
+    document: fakeWindow.document
+  };
+  ctxEnv.window = ctxEnv;
+  vm.createContext(ctxEnv);
+  vm.runInContext(bridgeSource, ctxEnv);
+
+  const actx = new ctxEnv.AudioContext();
+  assert.ok(actx.__galnexusMasterGain);
+  assert.equal(connectedDest, true);
+  ctxEnv.__galnexusDispatchAction("set_volume", { volume: 0.35, muted: false });
+  assert.equal(fakeGain.gain.value, 0.35);
+  ctxEnv.__galnexusDispatchAction("set_volume", { volume: 0.35, muted: true });
+  assert.equal(fakeGain.gain.value, 0.0);
+});

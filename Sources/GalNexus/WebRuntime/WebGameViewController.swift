@@ -37,6 +37,8 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
     private var resignObserver: NSObjectProtocol?
     private var lastAutoSaveIntervalMin: Int = 3
     private var macroTask: Task<Void, Never>?
+    private var sessionStartDate: Date?
+    private var hasRecordedPlayTime: Bool = false
 
     @MainActor
     public init(
@@ -146,6 +148,8 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
                     .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
                     .joined(separator: "/")
                 let targetURL = baseURL.appendingPathComponent(encodedEntry)
+                self.sessionStartDate = Date()
+                self.hasRecordedPlayTime = false
                 self.webView?.load(URLRequest(url: targetURL))
                 library.markPlayed(id: game.id)
             } catch {
@@ -407,6 +411,19 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         saveStore.deleteSlotSnapshot(slot: slot)
     }
 
+    public func canUndoSlot(_ slot: Int) -> Bool {
+        saveStore.canUndoSlotOverwrite(slot: slot)
+    }
+
+    @MainActor
+    public func undoSlotOverwrite(slot: Int) {
+        if saveStore.undoSlotOverwrite(slot: slot) {
+            showToast("已撤销 Slot \(slot) 的最近一次覆盖")
+        } else {
+            showToast("Slot \(slot) 暂无可撤销备份")
+        }
+    }
+
     public func flushStorage() {
         dispatchAction("flush_storage")
         showToast("已同步存档到本地沙盒")
@@ -455,6 +472,17 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         if let obs = resignObserver {
             NotificationCenter.default.removeObserver(obs)
             resignObserver = nil
+        }
+        if !hasRecordedPlayTime, let start = sessionStartDate {
+            hasRecordedPlayTime = true
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed >= 1.0 {
+                let lib = library
+                let gid = game.id
+                Task { @MainActor in
+                    lib.recordPlayDuration(id: gid, seconds: elapsed)
+                }
+            }
         }
         if activeProfile.autoSaveOnExit {
             saveStore.saveSlotSnapshot(slot: EmulatorControlProfile.autoSaveSlotID)
@@ -542,6 +570,81 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
             webView.load(URLRequest(url: url))
         }
         return nil
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        Task { @MainActor in
+            guard let presenter = Self.topViewController() else {
+                completionHandler()
+                return
+            }
+            let alert = UIAlertController(title: self.game.title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler() })
+            presenter.present(alert, animated: true)
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        Task { @MainActor in
+            guard let presenter = Self.topViewController() else {
+                completionHandler(false)
+                return
+            }
+            let alert = UIAlertController(title: self.game.title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+            presenter.present(alert, animated: true)
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        Task { @MainActor in
+            guard let presenter = Self.topViewController() else {
+                completionHandler(nil)
+                return
+            }
+            let alert = UIAlertController(title: self.game.title, message: prompt, preferredStyle: .alert)
+            alert.addTextField { tf in
+                tf.text = defaultText
+            }
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+                completionHandler(alert.textFields?.first?.text)
+            })
+            presenter.present(alert, animated: true)
+        }
+    }
+
+    @MainActor
+    private static func topViewController() -> UIViewController? {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = windowScene.windows.first(where: \.isKeyWindow)?.rootViewController ?? windowScene.windows.first?.rootViewController else {
+            return nil
+        }
+        var current = root
+        while let presented = current.presentedViewController {
+            current = presented
+        }
+        return current
     }
 
     // MARK: - WKScriptMessageHandler

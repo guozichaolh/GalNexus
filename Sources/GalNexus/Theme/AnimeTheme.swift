@@ -22,6 +22,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
     case sakuraNight
     case cyberSky
     case sunsetShrine
+    case moonlightSnow
+    case matchaGarden
 
     public var id: String { rawValue }
 
@@ -30,6 +32,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
         case .sakuraNight: return "樱夜星轨"
         case .cyberSky: return "蔚蓝学园"
         case .sunsetShrine: return "夕暮物语"
+        case .moonlightSnow: return "月华初雪"
+        case .matchaGarden: return "抹茶庭院"
         }
     }
 
@@ -38,6 +42,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
         case .sakuraNight: return "sparkles"
         case .cyberSky: return "cloud.moon.fill"
         case .sunsetShrine: return "sun.horizon.fill"
+        case .moonlightSnow: return "snowflake"
+        case .matchaGarden: return "leaf.fill"
         }
     }
 
@@ -46,6 +52,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
         case .sakuraNight: return AnimeColors.sakuraPink
         case .cyberSky: return Color(red: 0.28, green: 0.80, blue: 1.00)
         case .sunsetShrine: return Color(red: 1.00, green: 0.54, blue: 0.36)
+        case .moonlightSnow: return Color(red: 0.72, green: 0.86, blue: 1.00)
+        case .matchaGarden: return Color(red: 0.42, green: 0.84, blue: 0.62)
         }
     }
 
@@ -54,6 +62,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
         case .sakuraNight: return AnimeColors.starlightViolet
         case .cyberSky: return Color(red: 0.44, green: 0.56, blue: 1.00)
         case .sunsetShrine: return Color(red: 0.96, green: 0.34, blue: 0.58)
+        case .moonlightSnow: return Color(red: 0.66, green: 0.70, blue: 0.96)
+        case .matchaGarden: return Color(red: 0.26, green: 0.68, blue: 0.58)
         }
     }
 
@@ -62,6 +72,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
         case .sakuraNight: return AnimeColors.skyCyan
         case .cyberSky: return AnimeColors.mintEmerald
         case .sunsetShrine: return AnimeColors.amberStar
+        case .moonlightSnow: return Color(red: 0.56, green: 0.90, blue: 0.98)
+        case .matchaGarden: return AnimeColors.amberStar
         }
     }
 
@@ -81,6 +93,18 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
                 Color(red: 0.18, green: 0.07, blue: 0.14),
                 Color(red: 0.22, green: 0.10, blue: 0.13)
             ]
+        case .moonlightSnow:
+            return [
+                Color(red: 0.05, green: 0.07, blue: 0.13),
+                Color(red: 0.09, green: 0.12, blue: 0.20),
+                Color(red: 0.12, green: 0.15, blue: 0.26)
+            ]
+        case .matchaGarden:
+            return [
+                Color(red: 0.03, green: 0.09, blue: 0.08),
+                Color(red: 0.05, green: 0.14, blue: 0.12),
+                Color(red: 0.08, green: 0.19, blue: 0.15)
+            ]
         }
     }
 
@@ -95,6 +119,8 @@ public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
 
 @MainActor
 public final class AnimeThemeManager: ObservableObject {
+    public static let shared = AnimeThemeManager()
+
     @Published public var preset: AnimeThemePreset {
         didSet {
             defaults.set(preset.rawValue, forKey: Self.storageKey)
@@ -136,13 +162,14 @@ public enum AnimeFont {
 
 public struct AnimeBackdropView: View {
     public var presetOverride: AnimeThemePreset?
+    @ObservedObject private var sharedTheme = AnimeThemeManager.shared
 
     public init(preset: AnimeThemePreset? = nil) {
         self.presetOverride = preset
     }
 
     public var body: some View {
-        let active = presetOverride ?? .sakuraNight
+        let active = presetOverride ?? sharedTheme.preset
         ZStack {
             LinearGradient(
                 colors: active.canvasColors,
@@ -388,7 +415,12 @@ public struct AnimeCoverArtworkView: View {
             .padding(10)
         }
         .clipped()
-        .task(id: game.id) {
+        .task(id: "\(game.id.uuidString)-\(game.customCoverFileName ?? "")") {
+            if let customURL = library.customCoverURL(for: game),
+               let img = AnimeArtworkService.downsampleImage(at: customURL, maxPixelSize: 720) {
+                loadedImage = img
+                return
+            }
             let scopedLoc = resolvedRootURL == nil ? (try? library.resolveLocation(for: game)) : nil
             defer { scopedLoc?.stopAccessIfNeeded() }
             let targetRoot = resolvedRootURL ?? scopedLoc?.rootURL

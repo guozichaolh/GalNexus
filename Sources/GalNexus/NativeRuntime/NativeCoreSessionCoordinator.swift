@@ -73,6 +73,8 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     private var lastFrameRateCap: FrameRateCap = .fps60
     private var lastAutoSaveIntervalMin: Int = 3
     private var macroTask: Task<Void, Never>?
+    private var sessionStartDate: Date?
+    private var hasRecordedPlayTime: Bool = false
 
     public init(
         game: GameEntry,
@@ -261,6 +263,8 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         registerBackgroundAutoSaveObserver()
         configureAutoSaveTimer(intervalMinutes: activeProfile.autoSaveIntervalMinutes)
         startDisplayLoop()
+        sessionStartDate = Date()
+        hasRecordedPlayTime = false
         isPaused = false
         redrawTick &+= 1
         isStarting = false
@@ -381,8 +385,14 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     public func saveState(slot: Int, silent: Bool = false) {
         guard let handle = coreHandle else { return }
         if let saveDir = saveDirectoryURL {
-            try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
+            let fm = FileManager.default
+            try? fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
             let slotURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
+            if slot >= 0 && slot != EmulatorControlProfile.autoSaveSlotID && fm.fileExists(atPath: slotURL.path) {
+                let bakURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav.bak")
+                try? fm.removeItem(at: bakURL)
+                try? fm.copyItem(at: slotURL, to: bakURL)
+            }
             let rc = slotURL.path.withCString { cPath in
                 gal_core_save_state(handle, UInt32(slot), cPath)
             }
@@ -427,6 +437,31 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         guard let saveDir = saveDirectoryURL else { return }
         try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("quicksave_slot\(slot).sav"))
         try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("slot_\(slot).png"))
+    }
+
+    public func canUndoSlot(_ slot: Int) -> Bool {
+        guard slot >= 0 && slot != EmulatorControlProfile.autoSaveSlotID, let saveDir = saveDirectoryURL else { return false }
+        return FileManager.default.fileExists(atPath: saveDir.appendingPathComponent("quicksave_slot\(slot).sav.bak").path)
+    }
+
+    public func undoSlotOverwrite(slot: Int) {
+        guard let saveDir = saveDirectoryURL else { return }
+        let fm = FileManager.default
+        let bakURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav.bak")
+        let slotURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
+        guard fm.fileExists(atPath: bakURL.path) else {
+            showToast("Slot \(slot) 暂无可撤销备份")
+            return
+        }
+        do {
+            if fm.fileExists(atPath: slotURL.path) {
+                try fm.removeItem(at: slotURL)
+            }
+            try fm.moveItem(at: bakURL, to: slotURL)
+            showToast("已撤销 Slot \(slot) 的最近一次覆盖")
+        } catch {
+            showToast("撤销覆盖失败: \(error.localizedDescription)")
+        }
     }
 
     public func saveFileURL(for slot: Int) -> URL? {
@@ -636,6 +671,13 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
 
     public func cleanup() {
         guard !hasCleanedUp else { return }
+        if !hasRecordedPlayTime, let start = sessionStartDate {
+            hasRecordedPlayTime = true
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed >= 1.0 {
+                library.recordPlayDuration(id: game.id, seconds: elapsed)
+            }
+        }
         if activeProfile.autoSaveOnExit && coreHandle != nil {
             saveState(slot: EmulatorControlProfile.autoSaveSlotID, silent: true)
         }

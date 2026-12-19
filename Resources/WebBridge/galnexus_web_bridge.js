@@ -204,7 +204,7 @@
     };
   }
 
-  /* ---- 3. iOS AudioContext Auto-Unlock ---- */
+  /* ---- 3. iOS AudioContext Auto-Unlock & Master Gain Hook ---- */
   var trackedAudioContexts = [];
   function setupAudioUnlock() {
     var AudioCtx = global.AudioContext || global.webkitAudioContext;
@@ -212,6 +212,14 @@
       var OrigAudioCtx = AudioCtx;
       var WrappedAudioCtx = function () {
         var ctx = new OrigAudioCtx();
+        if (typeof ctx.createGain === "function" && ctx.destination) {
+          try {
+            var masterGain = ctx.createGain();
+            masterGain.gain.value = masterMuted ? 0.0 : masterVolume;
+            masterGain.connect(ctx.destination);
+            ctx.__galnexusMasterGain = masterGain;
+          } catch (_) {}
+        }
         trackedAudioContexts.push(ctx);
         return ctx;
       };
@@ -639,6 +647,55 @@
       },
       unlinkSync: function (targetPath) {
         syncFSRequest("unlink", { path: toRelativeGamePath(targetPath) });
+      },
+      rmdirSync: function (targetPath) {
+        syncFSRequest("rmdir", { path: toRelativeGamePath(targetPath) });
+      },
+      rmSync: function (targetPath) {
+        syncFSRequest("rmdir", { path: toRelativeGamePath(targetPath) });
+      },
+      renameSync: function (oldPath, newPath) {
+        var res = syncFSRequest("rename", {
+          path: toRelativeGamePath(oldPath),
+          destPath: toRelativeGamePath(newPath)
+        });
+        if (!res || !res.ok) {
+          throw new Error("EIO: failed renaming '" + oldPath + "' -> '" + newPath + "'");
+        }
+      },
+      copyFileSync: function (srcPath, destPath) {
+        var res = syncFSRequest("copyFile", {
+          path: toRelativeGamePath(srcPath),
+          destPath: toRelativeGamePath(destPath)
+        });
+        if (!res || !res.ok) {
+          throw new Error("EIO: failed copying '" + srcPath + "' -> '" + destPath + "'");
+        }
+      },
+      appendFileSync: function (targetPath, data, options) {
+        var enc = (typeof options === "string") ? options : (options && options.encoding) || "";
+        var payload = data;
+        var mode = "utf8";
+        if (payload && typeof payload !== "string" && typeof global.btoa === "function") {
+          var arr = new Uint8Array(payload);
+          var raw = "";
+          for (var i = 0; i < arr.length; i++) {
+            raw += String.fromCharCode(arr[i]);
+          }
+          payload = global.btoa(raw);
+          mode = "base64";
+        } else {
+          payload = String(payload === undefined ? "" : payload);
+          mode = (enc && enc.toLowerCase() === "base64") ? "base64" : "utf8";
+        }
+        var res = syncFSRequest("appendFile", {
+          path: toRelativeGamePath(targetPath),
+          data: payload,
+          encoding: mode
+        });
+        if (!res || !res.ok) {
+          throw new Error("EIO: failed appending '" + targetPath + "'");
+        }
       }
     };
 
@@ -730,6 +787,15 @@
     if (!isFinite(clampedVol)) clampedVol = 1.0;
     masterVolume = Math.max(0.0, Math.min(1.0, clampedVol));
     masterMuted = Boolean(muted);
+    var gainVal = masterMuted ? 0.0 : masterVolume;
+    for (var k = 0; k < trackedAudioContexts.length; k++) {
+      var actx = trackedAudioContexts[k];
+      if (actx && actx.__galnexusMasterGain && actx.__galnexusMasterGain.gain) {
+        try {
+          actx.__galnexusMasterGain.gain.value = gainVal;
+        } catch (_) {}
+      }
+    }
     if (global.document && typeof global.document.querySelectorAll === "function") {
       var els = global.document.querySelectorAll("audio, video");
       for (var i = 0; i < els.length; i++) {

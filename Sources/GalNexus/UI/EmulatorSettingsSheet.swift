@@ -7,19 +7,22 @@ public struct EmulatorSettingsSheet: View {
     public let keyboardConnected: Bool
     public let onEnterLayoutEdit: (() -> Void)?
     public let onApplyResolutionSoftReset: (() -> Void)?
+    public let onSaveAsGlobalDefault: (() -> Void)?
 
     public init(
         gestureConfig: Binding<GestureConfig>,
         controllerName: String? = nil,
         keyboardConnected: Bool = false,
         onEnterLayoutEdit: (() -> Void)? = nil,
-        onApplyResolutionSoftReset: (() -> Void)? = nil
+        onApplyResolutionSoftReset: (() -> Void)? = nil,
+        onSaveAsGlobalDefault: (() -> Void)? = nil
     ) {
         self._gestureConfig = gestureConfig
         self.controllerName = controllerName
         self.keyboardConnected = keyboardConnected
         self.onEnterLayoutEdit = onEnterLayoutEdit
         self.onApplyResolutionSoftReset = onApplyResolutionSoftReset
+        self.onSaveAsGlobalDefault = onSaveAsGlobalDefault
     }
 
     public var body: some View {
@@ -160,6 +163,31 @@ public struct EmulatorSettingsSheet: View {
                             .font(AnimeFont.body)
                     } header: {
                         Text("音频引擎与耳机防断音").font(AnimeFont.badge)
+                    }
+
+                    Section {
+                        Toggle("游玩期间禁止自动息屏（Auto 自动播放推荐）", isOn: $gestureConfig.emulatorProfile.preventAutoLock)
+                            .font(AnimeFont.body)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("夜间超暗压暗蒙版：\(Int(gestureConfig.emulatorProfile.screenDimOverlayOpacity * 100))%")
+                                .font(AnimeFont.subheadline)
+                            Slider(value: $gestureConfig.emulatorProfile.screenDimOverlayOpacity, in: 0.0...0.75, step: 0.05)
+                        }
+                        Toggle("屏幕边缘悬浮一键连招宏栏", isOn: $gestureConfig.emulatorProfile.showQuickMacroBar)
+                            .font(AnimeFont.body)
+                        Toggle("左右手虚拟手柄镜像翻转", isOn: $gestureConfig.emulatorProfile.leftRightHandSwap)
+                            .font(AnimeFont.body)
+                        if let onSaveAsGlobalDefault {
+                            Button {
+                                onSaveAsGlobalDefault()
+                            } label: {
+                                Label("将当前配置保存为全局默认（新游戏自动继承）", systemImage: "bookmark.fill")
+                                    .font(AnimeFont.bodyBold)
+                                    .foregroundColor(AnimeColors.mintEmerald)
+                            }
+                        }
+                    } header: {
+                        Text("护眼阅读、单手镜像与全局预设").font(AnimeFont.badge)
                     }
 
                     Section {

@@ -25,7 +25,7 @@ public final class AppContainer: ObservableObject {
         self.archiveService = ArchiveImportService()
         self.wifiServer = WiFiTransferServer()
         self.artworkService = AnimeArtworkService()
-        self.themeManager = AnimeThemeManager()
+        self.themeManager = AnimeThemeManager.shared
         self.controllerManager = PhysicalControllerManager()
         self.keyboardBridge = HardwareKeyboardBridge()
     }

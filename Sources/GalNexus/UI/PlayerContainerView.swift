@@ -192,8 +192,16 @@ private struct ActiveWebGameRunnerView: View {
                 AnimeGamepadOverlay(
                     profile: $gestureConfig.emulatorProfile,
                     isEditingLayout: $isEditingLayout,
-                    callbacks: makeControlCallbacks()
+                    callbacks: makeControlCallbacks(),
+                    onExecuteMacro: { coordinator.executeMacro($0) }
                 )
+            }
+
+            if gestureConfig.emulatorProfile.screenDimOverlayOpacity > 0.005 {
+                Color.black
+                    .opacity(min(max(gestureConfig.emulatorProfile.screenDimOverlayOpacity, 0.0), 0.75))
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
 
             if gestureConfig.emulatorProfile.showFPSOverlay {
@@ -361,6 +369,7 @@ private struct ActiveWebGameRunnerView: View {
         }
         .statusBarHidden(true)
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = gestureConfig.emulatorProfile.preventAutoLock
             memoryManager.acquireArena(.tier1NativeOrWeb)
             jitManager.refreshStatus(reason: .preGameLaunch)
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
@@ -384,10 +393,12 @@ private struct ActiveWebGameRunnerView: View {
         }
         .onChange(of: gestureConfig) { updated in
             library.updateGame(id: game.id) { $0.gestureProfile = updated }
+            UIApplication.shared.isIdleTimerDisabled = updated.emulatorProfile.preventAutoLock
             AppOrientationController.shared.orientationLock = updated.orientationLock
             coordinator.applyProfile(updated.emulatorProfile)
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             keyboardBridge.unbindSession()
             controllerManager.unbindSession()
             coordinator.cleanup()
@@ -401,7 +412,9 @@ private struct ActiveWebGameRunnerView: View {
                 onLoadSlot: { coordinator.loadState(slot: $0) },
                 onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) },
                 onExportSlotURL: { coordinator.exportSlotFileURL(slot: $0) },
-                onImportSlotURL: { coordinator.importSlotFile(from: $0, to: $1) }
+                onImportSlotURL: { coordinator.importSlotFile(from: $0, to: $1) },
+                canUndoSlot: { coordinator.canUndoSlot($0) },
+                onUndoSlot: { coordinator.undoSlotOverwrite(slot: $0) }
             )
         }
         .sheet(isPresented: $showEmulatorSettingsSheet) {
@@ -412,6 +425,10 @@ private struct ActiveWebGameRunnerView: View {
                 onEnterLayoutEdit: {
                     isEditingLayout = true
                     isHUDExpanded = false
+                },
+                onSaveAsGlobalDefault: {
+                    library.saveGlobalDefaultEmulatorProfile(gestureConfig.emulatorProfile)
+                    coordinator.showToast("已保存为全局默认配置")
                 }
             )
         }

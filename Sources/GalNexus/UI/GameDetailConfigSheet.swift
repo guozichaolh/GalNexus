@@ -27,7 +27,11 @@ public struct GameDetailConfigSheet: View {
     public let gameID: UUID
 
     @State private var showWasmImporter = false
+    @State private var showCoverImporter = false
     @State private var showEmulatorSettings = false
+    @State private var coverStatusMessage: String?
+    @State private var globalProfileStatus: String?
+    @State private var tagsDraft: String = ""
     @State private var xp3WasmPresent = false
     @State private var xp3RuleMode: XP3RuleModeChoice = .none
     @State private var xp3KeyHex: String = "0x00"
@@ -73,6 +77,17 @@ public struct GameDetailConfigSheet: View {
                                     .font(AnimeFont.badge)
                                     .foregroundColor(AnimeColors.skyCyan)
                             }
+                            Toggle("收藏这部作品", isOn: binding(for: \.isFavorite, fallback: game.isFavorite))
+                                .font(AnimeFont.body)
+                                .tint(AnimeColors.amberStar)
+                            HStack {
+                                Text("累计游玩时长")
+                                    .font(AnimeFont.body)
+                                Spacer()
+                                Text(game.formattedPlayTime)
+                                    .font(AnimeFont.badge)
+                                    .foregroundColor(AnimeColors.mintEmerald)
+                            }
                             if !game.detectionEvidence.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("嗅探依据")
@@ -87,6 +102,60 @@ public struct GameDetailConfigSheet: View {
                             }
                         } header: {
                             Text("基本信息").font(AnimeFont.badge)
+                        }
+
+                        Section {
+                            HStack(spacing: 12) {
+                                Button("从「文件」选择封面图") {
+                                    showCoverImporter = true
+                                }
+                                .font(AnimeFont.bodyBold)
+                                .foregroundColor(AnimeColors.sakuraPink)
+
+                                Spacer()
+
+                                if game.customCoverFileName != nil {
+                                    Button("恢复默认") {
+                                        library.clearCustomCover(for: gameID)
+                                        coverStatusMessage = "已恢复默认封面"
+                                    }
+                                    .font(AnimeFont.badge)
+                                    .foregroundColor(AnimeColors.amberStar)
+                                }
+                            }
+                            Button("使用最新截图设为封面") {
+                                applyLatestScreenshotAsCover()
+                            }
+                            .font(AnimeFont.bodyBold)
+                            .foregroundColor(AnimeColors.skyCyan)
+
+                            if let coverStatusMessage {
+                                Text(coverStatusMessage)
+                                    .font(AnimeFont.badge)
+                                    .foregroundColor(AnimeColors.mintEmerald)
+                            }
+
+                            TextField("自定义标签（逗号分隔，如：纯爱,校园,神作）", text: $tagsDraft)
+                                .font(AnimeFont.body)
+                                .onSubmit {
+                                    saveTagsDraft()
+                                }
+                            Button("保存标签") {
+                                saveTagsDraft()
+                            }
+                            .font(AnimeFont.badge)
+                            .foregroundColor(AnimeColors.skyCyan)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("攻略 / 路线笔记")
+                                    .font(AnimeFont.subheadline)
+                                    .foregroundColor(AnimeColors.textSecondary)
+                                TextEditor(text: binding(for: \.userNotes, fallback: game.userNotes))
+                                    .font(AnimeFont.body)
+                                    .frame(minHeight: 88)
+                            }
+                        } header: {
+                            Text("封面、标签与攻略笔记").font(AnimeFont.badge)
                         }
 
                         Section {
@@ -244,6 +313,30 @@ public struct GameDetailConfigSheet: View {
                                     .font(AnimeFont.bodyBold)
                                     .foregroundColor(AnimeColors.sakuraPink)
                             }
+                            HStack(spacing: 12) {
+                                Button("设为全局默认配置") {
+                                    library.saveGlobalDefaultEmulatorProfile(game.gestureProfile.emulatorProfile)
+                                    globalProfileStatus = "已保存为全局默认配置（新游戏自动继承）"
+                                }
+                                .font(AnimeFont.badge)
+                                .foregroundColor(AnimeColors.mintEmerald)
+                                Spacer()
+                                Button("载入全局默认") {
+                                    if let def = library.loadGlobalDefaultEmulatorProfile() {
+                                        library.updateGame(id: gameID) { $0.gestureProfile.emulatorProfile = def }
+                                        globalProfileStatus = "已载入全局默认模拟器配置"
+                                    } else {
+                                        globalProfileStatus = "尚未保存全局默认配置"
+                                    }
+                                }
+                                .font(AnimeFont.badge)
+                                .foregroundColor(AnimeColors.skyCyan)
+                            }
+                            if let globalProfileStatus {
+                                Text(globalProfileStatus)
+                                    .font(AnimeFont.badge)
+                                    .foregroundColor(AnimeColors.textSecondary)
+                            }
                             Toggle("显示虚拟摇杆 / 手柄 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad, fallback: game.gestureProfile.showVirtualPad))
                                 .font(AnimeFont.body)
                             Toggle("适配安全区（避开刘海/灵动岛）", isOn: binding(for: \.gestureProfile.respectSafeArea, fallback: game.gestureProfile.respectSafeArea))
@@ -302,6 +395,19 @@ public struct GameDetailConfigSheet: View {
             }
             .onAppear {
                 loadXP3Config()
+                if let g = library.games.first(where: { $0.id == gameID }) {
+                    tagsDraft = g.tags.joined(separator: ", ")
+                }
+            }
+            .fileImporter(
+                isPresented: $showCoverImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { res in
+                if case let .success(urls) = res, let picked = urls.first {
+                    let ok = library.setCustomCover(for: gameID, fromImageURL: picked)
+                    coverStatusMessage = ok ? "已更新自定义封面" : "读取图片失败"
+                }
             }
             .fileImporter(
                 isPresented: $showWasmImporter,
@@ -319,6 +425,45 @@ public struct GameDetailConfigSheet: View {
             }
             .preferredColorScheme(.dark)
         }
+    }
+
+    private func saveTagsDraft() {
+        let parsed = tagsDraft
+            .replacingOccurrences(of: "，", with: ",")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        library.updateGame(id: gameID) { $0.tags = parsed }
+        tagsDraft = parsed.joined(separator: ", ")
+        coverStatusMessage = "已保存 \(parsed.count) 个标签"
+    }
+
+    private func applyLatestScreenshotAsCover() {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let dir = docs.appendingPathComponent("Screenshots", isDirectory: true)
+        guard let files = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            coverStatusMessage = "截图相册为空"
+            return
+        }
+        let latest = files
+            .filter { $0.pathExtension.lowercased() == "png" || $0.pathExtension.lowercased() == "jpg" }
+            .sorted {
+                let d0 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let d1 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return d0 > d1
+            }
+            .first
+        guard let latest else {
+            coverStatusMessage = "截图相册为空"
+            return
+        }
+        let ok = library.setCustomCover(for: gameID, fromImageURL: latest)
+        coverStatusMessage = ok ? "已将最新截图设为封面" : "设置封面失败"
     }
 
     private func loadXP3Config() {
