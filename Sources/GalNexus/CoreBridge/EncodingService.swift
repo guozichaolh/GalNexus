@@ -61,9 +61,13 @@ public struct InstalledFontFile: Identifiable, Hashable {
 @MainActor
 public final class EncodingService: ObservableObject {
     @Published public private(set) var installedFonts: [InstalledFontFile] = []
+    @Published public private(set) var hasBundledFallbackFont: Bool = false
     @Published public var windowsFontMappings: [String: String] {
         didSet { saveMappings() }
     }
+
+    public static let bundledFallbackFontFileName = "GalNexusFallbackCJK.ttf"
+    public static let defaultCoreFontFileName = "default.ttf"
 
     public let fontsDirectory: URL
     private let mappingsFileURL: URL
@@ -89,8 +93,50 @@ public final class EncodingService: ObservableObject {
         self.windowsFontMappings = [:]
 
         try? FileManager.default.createDirectory(at: fontsDirectory, withIntermediateDirectories: true)
+        seedDefaultFallbackFontIfNeeded()
         loadMappings()
         reloadInstalledFonts()
+    }
+
+    nonisolated public static func bundledFallbackFontURL() -> URL? {
+        let candidates: [Bundle] = [Bundle.main, Bundle(for: EncodingService.self)] + Bundle.allBundles
+        for bundle in candidates {
+            if let url = bundle.url(forResource: "GalNexusFallbackCJK", withExtension: "ttf") {
+                return url
+            }
+        }
+        return nil
+    }
+
+    public func resolvedFallbackFontPath() -> String? {
+        let seeded = fontsDirectory.appendingPathComponent(Self.defaultCoreFontFileName)
+        if FileManager.default.fileExists(atPath: seeded.path) {
+            return seeded.path
+        }
+        return Self.bundledFallbackFontURL()?.path
+    }
+
+    private func seedDefaultFallbackFontIfNeeded() {
+        let fm = FileManager.default
+        let destURL = fontsDirectory.appendingPathComponent(Self.defaultCoreFontFileName)
+        let bundled = Self.bundledFallbackFontURL()
+        let destAttrs = try? fm.attributesOfItem(atPath: destURL.path)
+        let destSize = (destAttrs?[.size] as? NSNumber)?.int64Value ?? 0
+        if destSize > 0 {
+            hasBundledFallbackFont = true
+            return
+        }
+        guard let bundled else {
+            hasBundledFallbackFont = false
+            return
+        }
+        try? fm.removeItem(at: destURL)
+        do {
+            try fm.copyItem(at: bundled, to: destURL)
+            hasBundledFallbackFont = true
+        } catch {
+            hasBundledFallbackFont = fm.fileExists(atPath: bundled.path)
+        }
     }
 
     nonisolated public static func detectEncoding(of data: Data) -> (option: TextEncodingOption, confidence: Float, rawName: String) {
@@ -152,7 +198,10 @@ public final class EncodingService: ObservableObject {
         }
         let allowed = Set(["ttf", "otf", "ttc"])
         installedFonts = urls
-            .filter { allowed.contains($0.pathExtension.lowercased()) }
+            .filter {
+                allowed.contains($0.pathExtension.lowercased()) &&
+                $0.lastPathComponent != Self.defaultCoreFontFileName
+            }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .map { url in
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0

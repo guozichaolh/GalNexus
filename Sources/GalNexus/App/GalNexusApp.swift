@@ -32,6 +32,9 @@ public struct GalNexusApp: App {
                 .environmentObject(container.archiveService)
                 .environmentObject(container.wifiServer)
                 .environmentObject(container.artworkService)
+                .onOpenURL { url in
+                    container.pendingIncomingURL = url
+                }
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {

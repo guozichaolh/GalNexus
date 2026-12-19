@@ -16,7 +16,9 @@ public struct FloatingControlBar: View {
     public let onToggleSkip: () -> Void
     public let onBacklog: () -> Void
     public let onForceSkipVideo: () -> Void
+    public let saveButtonTitle: String
     public let onFlushSaves: () -> Void
+    public let onQuickLoad: (() -> Void)?
     public let onScreenshot: () -> Void
     public let onToggleTextHook: () -> Void
     public let onExitGame: () -> Void
@@ -30,6 +32,7 @@ public struct FloatingControlBar: View {
         isSkipActive: Bool,
         textHookEnabled: Bool,
         latestDialogue: DialogueHookEvent?,
+        saveButtonTitle: String = "存档同步",
         onConfirm: @escaping () -> Void,
         onCancel: @escaping () -> Void,
         onToggleAuto: @escaping () -> Void,
@@ -37,6 +40,7 @@ public struct FloatingControlBar: View {
         onBacklog: @escaping () -> Void,
         onForceSkipVideo: @escaping () -> Void,
         onFlushSaves: @escaping () -> Void,
+        onQuickLoad: (() -> Void)? = nil,
         onScreenshot: @escaping () -> Void,
         onToggleTextHook: @escaping () -> Void,
         onExitGame: @escaping () -> Void
@@ -49,6 +53,7 @@ public struct FloatingControlBar: View {
         self.isSkipActive = isSkipActive
         self.textHookEnabled = textHookEnabled
         self.latestDialogue = latestDialogue
+        self.saveButtonTitle = saveButtonTitle
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         self.onToggleAuto = onToggleAuto
@@ -56,6 +61,7 @@ public struct FloatingControlBar: View {
         self.onBacklog = onBacklog
         self.onForceSkipVideo = onForceSkipVideo
         self.onFlushSaves = onFlushSaves
+        self.onQuickLoad = onQuickLoad
         self.onScreenshot = onScreenshot
         self.onToggleTextHook = onToggleTextHook
         self.onExitGame = onExitGame
@@ -103,7 +109,10 @@ public struct FloatingControlBar: View {
             if isExpanded {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        hudButton("存档同步", icon: "square.and.arrow.down", active: false, action: onFlushSaves)
+                        hudButton(saveButtonTitle, icon: "square.and.arrow.down", active: false, action: onFlushSaves)
+                        if let onQuickLoad {
+                            hudButton("快读", icon: "square.and.arrow.up", active: false, action: onQuickLoad)
+                        }
                         hudButton("自动", icon: "play.circle", active: isAutoActive, action: onToggleAuto)
                         hudButton("快进", icon: "forward.fill", active: isSkipActive, action: onToggleSkip)
                         hudButton("履历", icon: "text.bubble", active: false, action: onBacklog)

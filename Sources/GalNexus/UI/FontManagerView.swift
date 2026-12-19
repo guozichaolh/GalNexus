@@ -41,7 +41,11 @@ public struct FontManagerView: View {
                                 .buttonStyle(AnimePrimaryButtonStyle())
 
                                 if encodingService.installedFonts.isEmpty {
-                                    Text("尚未导入自定义字体。当前自动回退 iOS 系统内置 CJK 字体（苹方 / 冬青黑体）。")
+                                    Text(
+                                        encodingService.hasBundledFallbackFont
+                                            ? "已内置开源 CJK 回退字体（DroidSansFallback / Apache-2.0），原生核心与 Web 无需导入即可正常显示中日文；导入自定义字体可优先覆盖。"
+                                            : "尚未导入自定义字体。当前自动回退 iOS 系统内置 CJK 字体（苹方 / 冬青黑体）。"
+                                    )
                                         .font(AnimeFont.body)
                                         .foregroundColor(AnimeColors.textSecondary)
                                 } else {

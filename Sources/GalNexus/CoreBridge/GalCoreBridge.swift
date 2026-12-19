@@ -34,7 +34,12 @@ public final class GalCoreBridge: ObservableObject {
     @Published public private(set) var isWAMRSandboxReady: Bool = false
 
     private var activeHandle: OpaquePointer?
+    private var activeJITOverride: GameJITOverride = .inherit
     private let maxHistoryCount = 200
+
+    public var currentActiveJITOverride: GameJITOverride {
+        activeJITOverride
+    }
 
     public init() {
         registerBuiltinNativeCores()
@@ -141,6 +146,20 @@ public final class GalCoreBridge: ObservableObject {
         dialogueHistory.removeAll()
     }
 
+    public func attachActiveCore(_ handle: OpaquePointer?, jitOverride: GameJITOverride = .inherit) {
+        activeHandle = handle
+        activeJITOverride = jitOverride
+        isNativeCoreActive = (handle != nil)
+    }
+
+    public func detachActiveCore(_ handle: OpaquePointer?) {
+        if handle == nil || activeHandle == handle {
+            activeHandle = nil
+            activeJITOverride = .inherit
+            isNativeCoreActive = false
+        }
+    }
+
     public func notifyActiveCoreJITChanged(available: Bool, enabled: Bool, cacheLimitMB: UInt32) {
         guard let handle = activeHandle else { return }
         gal_core_notify_jit_state_changed(handle, available, enabled, cacheLimitMB)
@@ -164,6 +183,7 @@ public final class GalCoreBridge: ObservableObject {
             gal_core_teardown(&activeHandle)
             activeHandle = nil
         }
+        activeJITOverride = .inherit
         isNativeCoreActive = false
     }
 }

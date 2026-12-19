@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "5.9"
     ENABLE_BITCODE: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "0.8.5"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "12"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -28,15 +28,18 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources/GalNexus
+        excludes:
+          - Info.plist
+          - Entitlements/**
       - path: Resources/Assets.xcassets
       - path: Resources/WebBridge/galnexus_web_bridge.js
+        buildPhase: resources
+      - path: Resources/Fonts/GalNexusFallbackCJK.ttf
         buildPhase: resources
       - path: prebuilt/resources/renpy_runtime.zip
         buildPhase: resources
       - path: prebuilt/resources/ruby_stdlib.zip
         buildPhase: resources
-    info:
-      path: Sources/GalNexus/Info.plist
     dependencies:
       - framework: prebuilt/xcframeworks/GalCoreABI.xcframework
         embed: false
@@ -113,6 +116,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.galnexus.app
         PRODUCT_NAME: GalNexus
+        INFOPLIST_FILE: Sources/GalNexus/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"

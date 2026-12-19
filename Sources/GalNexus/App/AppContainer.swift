@@ -11,6 +11,7 @@ public final class AppContainer: ObservableObject {
     public let archiveService: ArchiveImportService
     public let wifiServer: WiFiTransferServer
     public let artworkService: AnimeArtworkService
+    @Published public var pendingIncomingURL: URL?
 
     public init() {
         self.coreBridge = GalCoreBridge()
@@ -27,9 +28,10 @@ public final class AppContainer: ObservableObject {
         if isActive {
             jitManager.refreshStatus(reason: .foregroundBecameActive)
             memoryManager.refresh()
+            let effectiveEnabled = jitManager.effectiveJITEnabled(for: coreBridge.currentActiveJITOverride)
             coreBridge.notifyActiveCoreJITChanged(
                 available: jitManager.isAvailable,
-                enabled: jitManager.isEffectivelyEnabled,
+                enabled: effectiveEnabled,
                 cacheLimitMB: jitManager.jitCacheLimitMB
             )
         } else if isBackground {

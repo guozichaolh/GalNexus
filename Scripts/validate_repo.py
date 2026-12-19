@@ -89,12 +89,20 @@ def check_yaml_files() -> None:
         "Sources/GalNexus/Entitlements/GalNexus-PaidSign.entitlements",
         "Resources/Assets.xcassets",
         "Resources/WebBridge/galnexus_web_bridge.js",
+        "Resources/Fonts/GalNexusFallbackCJK.ttf",
         "Tests/UnitTests",
     ]:
         if rel not in proj_text:
             fail(f"project.yml missing path reference: {rel}")
         if not (ROOT / rel).exists():
             fail(f"Path referenced by project.yml does not exist: {rel}")
+
+    if "\n    info:\n" in proj_text:
+        fail("project.yml must not declare an `info:` block (XcodeGen overwrites Info.plist); use INFOPLIST_FILE instead")
+    if "INFOPLIST_FILE: Sources/GalNexus/Info.plist" not in proj_text:
+        fail("project.yml missing INFOPLIST_FILE: Sources/GalNexus/Info.plist")
+    if "GENERATE_INFOPLIST_FILE: NO" not in proj_text:
+        fail("project.yml missing GENERATE_INFOPLIST_FILE: NO")
 
     for prebuilt_ref in [
         "prebuilt/xcframeworks/GalCoreABI.xcframework",

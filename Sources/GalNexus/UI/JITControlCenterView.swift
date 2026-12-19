@@ -3,6 +3,7 @@ import SwiftUI
 public struct JITControlCenterView: View {
     @EnvironmentObject private var jitManager: GalJITManager
     @EnvironmentObject private var memoryManager: MemoryBudgetManager
+    @EnvironmentObject private var coreBridge: GalCoreBridge
     @EnvironmentObject private var artworkService: AnimeArtworkService
 
     public init() {}
@@ -174,9 +175,33 @@ public struct JITControlCenterView: View {
                     .font(AnimeFont.sectionTitle)
                     .foregroundColor(AnimeColors.starlightViolet)
 
-                strategyItem("阵营 A · Web / Web APK", detail: "直连 WKWebView 原生 JS JIT + Tyranor 级 NW.js fs/path 垫片。")
-                strategyItem("阵营 B.1 · ONScripter-Yuri / VNDS", detail: "Phase 2 原生直跑！NSLua 有 JIT 自动开 LuaJIT Trace，无 JIT 切 ASM 解释器。")
-                strategyItem("WAMR / Ren'Py / mkxp-z", detail: "后续阶段自动切换 WAMR、YJIT 与 CPython JIT，无 JIT 零崩溃回退。")
+                strategyItem("阵营 A · HTML5 / Web", detail: "直连 WKWebView 原生 JS JIT + 本地 HTTP Range + Tyranor 级 NW.js fs/path 垫片。")
+                strategyItem("阵营 B · 开源主流核心", detail: "ONScripter（LuaJIT / ASM）、VNDS、KiriKiri2/Z（WAMR + XP3 插件）、Ren'Py 8（CPython 3.12 + Py2 兼容）。")
+                strategyItem("阵营 C / D · 经典厂牌与 RPG", detail: "RealLive、AVG32、AliceSoft System 3/4、EasyRPG 2000/2003、mkxp-z（Ruby MRI / 可选 YJIT）。")
+                strategyItem("阵营 E · 商业逆向核心", detail: "Artemis（LuaJIT）、CatSystem2、BGI / Ethornell、SiglusEngine、YU-RIS 独立隔离核心。")
+                strategyItem("Tier 2 Win32 / Tier 3 Android", detail: "retrowin32（PE/DLL 微转译）；GalCoreDroid（ARM64 直跑 + Dynarmic ARM32→ARM64 JIT + Husk 纯 C 兜底）。")
+                strategyItem("外部 JIT 挂载提示", detail: "使用 SideStore / AltStore + StikDebug 或调试器挂载后，切回前台会自动探测并热切换；未挂载时零崩溃静默兜底。")
+
+                Divider()
+
+                DisclosureGroup("查看已注册原生核心 (\(coreBridge.registeredCores.count))") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(coreBridge.registeredCores) { core in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(core.displayName)
+                                    .font(AnimeFont.bodyBold)
+                                    .foregroundColor(AnimeColors.textPrimary)
+                                Spacer()
+                                Text("v\(core.version) · \(core.licenseSPDX)")
+                                    .font(AnimeFont.badge)
+                                    .foregroundColor(AnimeColors.skyCyan)
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .font(AnimeFont.bodyBold)
+                .foregroundColor(AnimeColors.sakuraPink)
             }
         }
     }

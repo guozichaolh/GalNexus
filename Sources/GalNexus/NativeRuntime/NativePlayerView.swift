@@ -188,6 +188,7 @@ public struct ActiveNativeGameRunnerView: View {
                 isSkipActive: isSkipActive,
                 textHookEnabled: textHookEnabled,
                 latestDialogue: coreBridge.latestDialogue,
+                saveButtonTitle: "快存",
                 onConfirm: { coordinator.sendAction(GAL_ACTION_CONFIRM) },
                 onCancel: { coordinator.sendAction(GAL_ACTION_CANCEL_MENU) },
                 onToggleAuto: {
@@ -204,11 +205,13 @@ public struct ActiveNativeGameRunnerView: View {
                     coordinator.showToast("已发送跳过动画指令")
                 },
                 onFlushSaves: {
-                    coordinator.sendAction(GAL_ACTION_QUICK_SAVE)
-                    coordinator.showToast("已触发快速存档")
+                    coordinator.quickSave()
+                },
+                onQuickLoad: {
+                    coordinator.quickLoad()
                 },
                 onScreenshot: {
-                    coordinator.sendAction(GAL_ACTION_HIDE_UI_TOGGLE)
+                    coordinator.captureScreenshot()
                 },
                 onToggleTextHook: {
                     textHookEnabled.toggle()
@@ -319,7 +322,7 @@ public struct ActiveNativeGameRunnerView: View {
             case .autoToggle:
                 isAutoActive.toggle()
                 coordinator.sendAction(GAL_ACTION_AUTO_TOGGLE)
-            case .screenshot: coordinator.sendAction(GAL_ACTION_HIDE_UI_TOGGLE)
+            case .screenshot: coordinator.captureScreenshot()
             case .skipHold:
                 coordinator.sendAction(GAL_ACTION_SKIP_HOLD_START)
                 coordinator.sendAction(GAL_ACTION_SKIP_HOLD_END)

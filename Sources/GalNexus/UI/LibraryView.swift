@@ -3,6 +3,7 @@ import SwiftUI
 public struct LibraryView: View {
     @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var jitManager: GalJITManager
+    @EnvironmentObject private var coreBridge: GalCoreBridge
     @EnvironmentObject private var artworkService: AnimeArtworkService
     @Binding public var selectedTab: Int
 
@@ -193,7 +194,7 @@ public struct LibraryView: View {
 
                 HStack(spacing: 8) {
                     AnimePillBadge("在库 \(library.games.count) 作", tint: AnimeColors.sakuraPink, systemImage: "gamecontroller.fill")
-                    AnimePillBadge("Web + ONS + VNDS 就绪", tint: AnimeColors.starlightViolet)
+                    AnimePillBadge("\(coreBridge.registeredCores.count) 原生核 + Web 全就绪", tint: AnimeColors.starlightViolet)
                 }
 
                 if artworkService.isEnabled, let artist = artworkService.heroArtwork?.artistName, !artist.isEmpty {

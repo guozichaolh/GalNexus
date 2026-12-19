@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -42,5 +43,18 @@ public struct MainTabView: View {
         }
         .tint(AnimeColors.sakuraPink)
         .preferredColorScheme(.dark)
+        .onChange(of: container.pendingIncomingURL) { url in
+            guard let url else { return }
+            let ext = url.pathExtension.lowercased()
+            if ext == "ttf" || ext == "otf" || ext == "ttc" {
+                if let imported = try? container.encodingService.importFont(from: url) {
+                    CTFontManagerRegisterFontsForURL(imported.fileURL as CFURL, .process, nil)
+                }
+                container.pendingIncomingURL = nil
+                selectedTab = 3
+            } else {
+                selectedTab = 1
+            }
+        }
     }
 }

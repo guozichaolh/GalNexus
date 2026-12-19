@@ -55,6 +55,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     private var metalLayerPtr: UnsafeMutableRawPointer?
     private var displayLink: CADisplayLink?
     private var resolvedLocation: ResolvedGameLocation?
+    private var saveDirectoryURL: URL?
     private var hasStartedCore = false
     private var hasCleanedUp = false
     private var memPressureToken: UUID?
@@ -120,6 +121,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             loc = try library.resolveLocation(for: game)
         } catch {
             loadError = "无法解析游戏路径书签，请在「导入」页重新挂载该目录 (\(error.localizedDescription))。"
+            memoryManager.releaseActiveArena()
             isStarting = false
             return
         }
@@ -132,6 +134,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         let cacheDir = caches.appendingPathComponent("GalCoreCache/\(game.id.uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        self.saveDirectoryURL = saveDir
 
         let jitEnabled = jitManager.effectiveJITEnabled(for: game.jitOverride)
         let coreID = game.effectiveEngine.defaultCoreID
@@ -171,6 +174,9 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         }
 
         guard initRC == GAL_OK, let validHandle = handle else {
+            resolvedLocation?.stopAccessIfNeeded()
+            resolvedLocation = nil
+            memoryManager.releaseActiveArena()
             loadError = "原生核心初始化失败 (\(coreID), rc=\(initRC.rawValue))"
             isStarting = false
             return
@@ -211,12 +217,16 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
             let errMsg = errCStr.map { String(cString: $0) } ?? "加载游戏脚本失败 (rc=\(loadRC.rawValue))"
             var tmp: OpaquePointer? = validHandle
             gal_core_teardown(&tmp)
+            resolvedLocation?.stopAccessIfNeeded()
+            resolvedLocation = nil
+            memoryManager.releaseActiveArena()
             loadError = errMsg
             isStarting = false
             return
         }
 
         self.coreHandle = validHandle
+        coreBridge.attachActiveCore(validHandle, jitOverride: game.jitOverride)
         library.markPlayed(id: game.id)
         audioHost.start(coreHandle: validHandle)
 
@@ -271,6 +281,125 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         gal_core_set_text_hook(handle, enabled)
     }
 
+    public func quickSave() {
+        guard let handle = coreHandle else { return }
+        if let saveDir = saveDirectoryURL {
+            try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
+            let slotURL = saveDir.appendingPathComponent("quicksave_slot0.sav")
+            let rc = slotURL.path.withCString { cPath in
+                gal_core_save_state(handle, 0, cPath)
+            }
+            if rc == GAL_OK {
+                showToast("已保存即时存档（Slot 0）")
+                return
+            }
+        }
+        sendAction(GAL_ACTION_QUICK_SAVE)
+        showToast("已触发核心快速存档")
+    }
+
+    public func quickLoad() {
+        guard let handle = coreHandle else { return }
+        if let saveDir = saveDirectoryURL {
+            let slotURL = saveDir.appendingPathComponent("quicksave_slot0.sav")
+            if FileManager.default.fileExists(atPath: slotURL.path) {
+                let rc = slotURL.path.withCString { cPath in
+                    gal_core_load_state(handle, 0, cPath)
+                }
+                if rc == GAL_OK {
+                    showToast("已读取即时存档（Slot 0）")
+                    return
+                }
+            }
+        }
+        sendAction(GAL_ACTION_QUICK_LOAD)
+        showToast("已触发核心快速读档")
+    }
+
+    public func captureScreenshot() {
+        var pngData: Data?
+        var surface = gal_video_surface_t()
+        var pixelCopy: Data?
+        var imgWidth = 0
+        var imgHeight = 0
+        var imgStride = 0
+        var isRGBA = true
+
+        gal_sdl_host_lock_frame()
+        var gotSurface = false
+        if let handle = coreHandle {
+            gotSurface = (gal_core_get_video_surface(handle, &surface) == GAL_OK)
+        } else {
+            gotSurface = gal_sdl_host_get_latest_frame(&surface)
+        }
+        if gotSurface,
+           surface.width > 0,
+           surface.height > 0,
+           surface.stride_bytes > 0,
+           let ptr = surface.pixel_buffer {
+            let byteCount = Int(surface.stride_bytes) * Int(surface.height)
+            if byteCount > 0 {
+                pixelCopy = Data(bytes: ptr, count: byteCount)
+                imgWidth = Int(surface.width)
+                imgHeight = Int(surface.height)
+                imgStride = Int(surface.stride_bytes)
+                isRGBA = (surface.pixel_format == GAL_PIXEL_FORMAT_RGBA8888)
+            }
+        }
+        gal_sdl_host_unlock_frame()
+
+        if let pixelCopy, imgWidth > 0, imgHeight > 0 {
+            let bitmapInfo: CGBitmapInfo = isRGBA
+                ? CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+                : CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            if let provider = CGDataProvider(data: pixelCopy as CFData),
+               let cgImage = CGImage(
+                   width: imgWidth,
+                   height: imgHeight,
+                   bitsPerComponent: 8,
+                   bitsPerPixel: 32,
+                   bytesPerRow: imgStride,
+                   space: CGColorSpaceCreateDeviceRGB(),
+                   bitmapInfo: bitmapInfo,
+                   provider: provider,
+                   decode: nil,
+                   shouldInterpolate: false,
+                   intent: .defaultIntent
+               ) {
+                pngData = UIImage(cgImage: cgImage).pngData()
+            }
+        }
+
+        if pngData == nil {
+            let window = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow)
+            if let window {
+                let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+                let image = renderer.image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }
+                pngData = image.pngData()
+            }
+        }
+
+        guard let pngData,
+              let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            showToast("截图失败")
+            return
+        }
+        let dir = docs.appendingPathComponent("Screenshots", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fileURL = dir.appendingPathComponent("GalNexus-\(Int(Date().timeIntervalSince1970)).png")
+            try pngData.write(to: fileURL, options: .atomic)
+            showToast("已保存截图至 文件/GalNexus/Screenshots")
+        } catch {
+            showToast("截图写入失败: \(error.localizedDescription)")
+        }
+    }
+
     public func showToast(_ text: String) {
         toastMessage = text
         Task { @MainActor in
@@ -296,6 +425,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         }
 
         if coreHandle != nil {
+            coreBridge.detachActiveCore(coreHandle)
             gal_core_teardown(&coreHandle)
             coreHandle = nil
         }
@@ -334,6 +464,6 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                 return url.path
             }
         }
-        return nil
+        return encodingService.resolvedFallbackFontPath()
     }
 }

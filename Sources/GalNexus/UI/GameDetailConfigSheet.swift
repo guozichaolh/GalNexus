@@ -62,7 +62,7 @@ public struct GameDetailConfigSheet: View {
                     let game = library.games[idx]
                     Form {
                         Section {
-                            TextField("游戏标题", text: binding(for: \.title))
+                            TextField("游戏标题", text: binding(for: \.title, fallback: game.title))
                                 .font(AnimeFont.bodyBold)
                             HStack {
                                 Text("自动嗅探结果")
@@ -90,7 +90,7 @@ public struct GameDetailConfigSheet: View {
 
                         Section {
                             Picker("指定运行引擎", selection: Binding<EngineType?>(
-                                get: { library.games[idx].manualEngineOverride },
+                                get: { library.games.first(where: { $0.id == gameID })?.manualEngineOverride },
                                 set: { newVal in
                                     library.updateGame(id: gameID) { $0.manualEngineOverride = newVal }
                                 }
@@ -106,7 +106,7 @@ public struct GameDetailConfigSheet: View {
                         }
 
                         Section {
-                            Picker("文本编码锁定", selection: binding(for: \.encodingOverride)) {
+                            Picker("文本编码锁定", selection: binding(for: \.encodingOverride, fallback: game.encodingOverride)) {
                                 ForEach(TextEncodingOption.allCases) { opt in
                                     Text(opt.displayName).tag(opt)
                                 }
@@ -114,7 +114,7 @@ public struct GameDetailConfigSheet: View {
                             .font(AnimeFont.body)
 
                             Picker("专属替换字体", selection: Binding<String?>(
-                                get: { library.games[idx].customFontFileName },
+                                get: { library.games.first(where: { $0.id == gameID })?.customFontFileName },
                                 set: { newVal in
                                     library.updateGame(id: gameID) { $0.customFontFileName = newVal }
                                 }
@@ -130,7 +130,7 @@ public struct GameDetailConfigSheet: View {
                         }
 
                         Section {
-                            Picker("单游戏 JIT 策略", selection: binding(for: \.jitOverride)) {
+                            Picker("单游戏 JIT 策略", selection: binding(for: \.jitOverride, fallback: game.jitOverride)) {
                                 ForEach(GameJITOverride.allCases) { mode in
                                     Text(mode.displayName).tag(mode)
                                 }
@@ -211,7 +211,7 @@ public struct GameDetailConfigSheet: View {
                         if game.effectiveEngine == .renpy {
                             Section {
                                 Toggle("Ren'Py 6/7 (Python 2 → 3) 强制兼容转译", isOn: Binding<Bool>(
-                                    get: { library.games[idx].renpyForcePy2Compat ?? false },
+                                    get: { library.games.first(where: { $0.id == gameID })?.renpyForcePy2Compat ?? false },
                                     set: { newVal in
                                         library.updateGame(id: gameID) { $0.renpyForcePy2Compat = newVal }
                                     }
@@ -236,35 +236,35 @@ public struct GameDetailConfigSheet: View {
                         }
 
                         Section {
-                            Toggle("显示虚拟方向键 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad))
+                            Toggle("显示虚拟方向键 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad, fallback: game.gestureProfile.showVirtualPad))
                                 .font(AnimeFont.body)
-                            Toggle("适配安全区（避开刘海/灵动岛）", isOn: binding(for: \.gestureProfile.respectSafeArea))
+                            Toggle("适配安全区（避开刘海/灵动岛）", isOn: binding(for: \.gestureProfile.respectSafeArea, fallback: game.gestureProfile.respectSafeArea))
                                 .font(AnimeFont.body)
-                            Picker("屏幕方向锁定", selection: binding(for: \.gestureProfile.orientationLock)) {
+                            Picker("屏幕方向锁定", selection: binding(for: \.gestureProfile.orientationLock, fallback: game.gestureProfile.orientationLock)) {
                                 ForEach(ScreenOrientationLock.allCases) { lock in
                                     Text(lock.displayName).tag(lock)
                                 }
                             }
                             .font(AnimeFont.body)
-                            Picker("双指轻点", selection: binding(for: \.gestureProfile.twoFingerTap)) {
+                            Picker("双指轻点", selection: binding(for: \.gestureProfile.twoFingerTap, fallback: game.gestureProfile.twoFingerTap)) {
                                 ForEach(GalTouchAction.allCases) { act in
                                     Text(act.displayName).tag(act)
                                 }
                             }
                             .font(AnimeFont.body)
-                            Picker("双指下滑", selection: binding(for: \.gestureProfile.twoFingerSwipeDown)) {
+                            Picker("双指下滑", selection: binding(for: \.gestureProfile.twoFingerSwipeDown, fallback: game.gestureProfile.twoFingerSwipeDown)) {
                                 ForEach(GalTouchAction.allCases) { act in
                                     Text(act.displayName).tag(act)
                                 }
                             }
                             .font(AnimeFont.body)
-                            Picker("长按手势", selection: binding(for: \.gestureProfile.longPress)) {
+                            Picker("长按手势", selection: binding(for: \.gestureProfile.longPress, fallback: game.gestureProfile.longPress)) {
                                 ForEach(GalTouchAction.allCases) { act in
                                     Text(act.displayName).tag(act)
                                 }
                             }
                             .font(AnimeFont.body)
-                            Picker("三指轻点", selection: binding(for: \.gestureProfile.threeFingerTap)) {
+                            Picker("三指轻点", selection: binding(for: \.gestureProfile.threeFingerTap, fallback: game.gestureProfile.threeFingerTap)) {
                                 ForEach(GalTouchAction.allCases) { act in
                                     Text(act.displayName).tag(act)
                                 }
@@ -273,7 +273,7 @@ public struct GameDetailConfigSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("长按触发时长: \(String(format: "%.2f", game.gestureProfile.longPressDurationSec)) 秒")
                                     .font(AnimeFont.subheadline)
-                                Slider(value: binding(for: \.gestureProfile.longPressDurationSec), in: 0.2...1.2, step: 0.05)
+                                Slider(value: binding(for: \.gestureProfile.longPressDurationSec, fallback: game.gestureProfile.longPressDurationSec), in: 0.2...1.2, step: 0.05)
                             }
                         } header: {
                             Text("触控手势与屏幕设置").font(AnimeFont.badge)
@@ -374,10 +374,10 @@ public struct GameDetailConfigSheet: View {
         }
     }
 
-    private func binding<Value>(for keyPath: WritableKeyPath<GameEntry, Value>) -> Binding<Value> {
+    private func binding<Value>(for keyPath: WritableKeyPath<GameEntry, Value>, fallback: Value) -> Binding<Value> {
         Binding(
             get: {
-                library.games.first(where: { $0.id == gameID })![keyPath: keyPath]
+                library.games.first(where: { $0.id == gameID })?[keyPath: keyPath] ?? fallback
             },
             set: { newValue in
                 library.updateGame(id: gameID) { item in

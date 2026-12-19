@@ -1,6 +1,8 @@
-# GalNexus 引擎兼容性矩阵 (`COMPATIBILITY.md`)
+# GalNexus 引擎兼容性矩阵 (`COMPATIBILITY.md` · v1.0.0 正式交付基线)
 
 > 本文档随每个开发阶段推进持续更新，严格区分**已集成实测**与**规划中**状态。
+>
+> **v1.0.0 生产交付加固项：** 修复 XcodeGen `info:` 覆写导致 `Info.plist` 丢失的关键缺陷（改用 `INFOPLIST_FILE` + `GENERATE_INFOPLIST_FILE: NO` 并加入 `package-ipa.sh` 发版门禁）；将 `WiFiTransferServer` 重构为 64 KiB 全程流式磁盘读写并支持 WebDAV 整文件夹导入与清理；接通系统「用 GalNexus 打开」（`.onOpenURL`）、活跃核心前台 JIT 热通知、原生核心 Slot 0 快存/快读与真实画面 PNG 截图；内置 Apache-2.0 授权 `DroidSansFallbackFull.ttf`（`GalNexusFallbackCJK.ttf`）开箱支持中日文渲染。
 
 ## 阵营 A：HTML5 / Web 引擎族（Phase 1 已集成）
 

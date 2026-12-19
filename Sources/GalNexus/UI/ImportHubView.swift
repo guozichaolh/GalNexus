@@ -3,6 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 public struct ImportHubView: View {
+    @EnvironmentObject private var container: AppContainer
     @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var archiveService: ArchiveImportService
     @EnvironmentObject private var wifiServer: WiFiTransferServer
@@ -156,24 +157,36 @@ public struct ImportHubView: View {
 
                                 if !wifiServer.receivedFiles.isEmpty {
                                     Divider()
-                                    Text("Inbox 已接收文件")
+                                    Text("Inbox 已接收内容")
                                         .font(AnimeFont.cardTitle)
                                         .foregroundColor(AnimeColors.textPrimary)
                                     ForEach(wifiServer.receivedFiles) { file in
-                                        HStack {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: file.isDirectory ? "folder.fill" : "doc.zipper")
+                                                .font(.system(size: 20, weight: .semibold))
+                                                .foregroundColor(file.isDirectory ? AnimeColors.skyCyan : AnimeColors.sakuraPink)
                                             VStack(alignment: .leading, spacing: 4) {
                                                 Text(file.fileName)
                                                     .font(AnimeFont.bodyBold)
                                                     .foregroundColor(AnimeColors.textPrimary)
-                                                Text(ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
+                                                    .lineLimit(1)
+                                                Text(file.isDirectory ? "文件夹 (WebDAV)" : ByteCountFormatter.string(fromByteCount: file.sizeBytes, countStyle: .file))
                                                     .font(AnimeFont.badge)
                                                     .foregroundColor(AnimeColors.textSecondary)
                                             }
                                             Spacer()
                                             Button("导入") {
-                                                importInboxFile(file.fileURL)
+                                                importInboxItem(file)
                                             }
                                             .buttonStyle(AnimePrimaryButtonStyle())
+                                            Button(role: .destructive) {
+                                                wifiServer.deleteInboxItem(file)
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .foregroundColor(AnimeColors.amberStar)
+                                                    .padding(8)
+                                            }
                                         }
                                         .padding(10)
                                         .background(AnimeColors.pillSurface, in: RoundedRectangle(cornerRadius: 12))
@@ -203,6 +216,12 @@ public struct ImportHubView: View {
                 Button("确定", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
+            }
+            .onAppear {
+                consumePendingIncomingURLIfPresent()
+            }
+            .onChange(of: container.pendingIncomingURL) { _ in
+                consumePendingIncomingURLIfPresent()
             }
         }
     }
@@ -236,6 +255,33 @@ public struct ImportHubView: View {
             return
         }
         importInboxFile(url)
+    }
+
+    private func consumePendingIncomingURLIfPresent() {
+        guard let url = container.pendingIncomingURL else { return }
+        container.pendingIncomingURL = nil
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        let ext = url.pathExtension.lowercased()
+        if (exists && isDir.boolValue) || ext == "html" || ext == "htm" {
+            importExternalFolderOrFile(url)
+        } else {
+            importInboxFile(url)
+        }
+    }
+
+    private func importInboxItem(_ item: ReceivedTransferFile) {
+        if item.isDirectory {
+            do {
+                let entry = try library.importSandboxFolder(from: item.fileURL, moveSource: true)
+                wifiServer.refreshInboxListing()
+                statusBanner = "已导入文件夹「\(entry.title)」(\(entry.effectiveEngine.shortBadge))"
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else {
+            importInboxFile(item.fileURL)
+        }
     }
 
     private func importInboxFile(_ url: URL) {

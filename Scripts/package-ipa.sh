@@ -8,7 +8,7 @@ fi
 
 APP_PATH="$1"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_IPA="${2:-${ROOT_DIR}/dist/GalNexus-Phase1-unsigned.ipa}"
+OUT_IPA="${2:-${ROOT_DIR}/dist/GalNexus-v1.0.0-unsigned.ipa}"
 
 if [[ ! -d "${APP_PATH}" ]]; then
   echo "ERROR: .app bundle not found at ${APP_PATH}" >&2
@@ -28,6 +28,60 @@ if ! lipo -info "${BIN_PATH}" | grep -q "arm64"; then
   echo "ERROR: Expected arm64 Mach-O binary inside ${APP_PATH}" >&2
   exit 1
 fi
+
+echo "==> Verifying Info.plist and required production resources"
+python3 - "${APP_PATH}" <<'PY'
+import os
+import plistlib
+import sys
+
+app = sys.argv[1]
+plist_path = os.path.join(app, "Info.plist")
+if not os.path.isfile(plist_path):
+    raise SystemExit(f"ERROR: Missing Info.plist at {plist_path}")
+
+with open(plist_path, "rb") as f:
+    info = plistlib.load(f)
+
+def require_eq(key, expected):
+    actual = info.get(key)
+    if actual != expected:
+        raise SystemExit(f"ERROR: Info.plist[{key}] expected {expected!r}, got {actual!r}")
+
+def require_nonempty(key, kind):
+    val = info.get(key)
+    if not isinstance(val, kind) or len(val) == 0:
+        raise SystemExit(f"ERROR: Info.plist[{key}] must be a non-empty {kind.__name__}, got {val!r}")
+
+require_eq("CFBundleIdentifier", "io.galnexus.app")
+require_eq("CFBundleShortVersionString", "1.0.0")
+require_nonempty("UILaunchScreen", dict)
+require_eq("UIFileSharingEnabled", True)
+require_eq("LSSupportsOpeningDocumentsInPlace", True)
+require_nonempty("NSLocalNetworkUsageDescription", str)
+ats = info.get("NSAppTransportSecurity")
+if not isinstance(ats, dict) or ats.get("NSAllowsLocalNetworking") is not True:
+    raise SystemExit(f"ERROR: Info.plist[NSAppTransportSecurity][NSAllowsLocalNetworking] must be True, got {ats!r}")
+require_nonempty("CFBundleDocumentTypes", list)
+require_nonempty("UTImportedTypeDeclarations", list)
+require_nonempty("UISupportedInterfaceOrientations", list)
+
+required_paths = [
+    "galnexus_web_bridge.js",
+    "GalNexusFallbackCJK.ttf",
+    "renpy_runtime.zip",
+    "ruby_stdlib.zip",
+    "Frameworks/libEGL.framework",
+    "Frameworks/libGLESv2.framework",
+    "Frameworks/MoltenVK.framework",
+]
+for rel in required_paths:
+    full = os.path.join(app, rel)
+    if not os.path.exists(full):
+        raise SystemExit(f"ERROR: Missing required bundle resource: {full}")
+
+print(f"[PASS] Info.plist ({len(info)} keys) and all required resources verified for v{info['CFBundleShortVersionString']} ({info.get('CFBundleVersion')})")
+PY
 
 mkdir -p "$(dirname "${OUT_IPA}")"
 OUT_IPA="$(cd "$(dirname "${OUT_IPA}")" && pwd)/$(basename "${OUT_IPA}")"

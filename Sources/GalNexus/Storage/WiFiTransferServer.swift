@@ -8,11 +8,27 @@ public struct ReceivedTransferFile: Identifiable, Hashable {
     public let fileURL: URL
     public let sizeBytes: Int64
     public let receivedAt: Date
+    public let isDirectory: Bool
+
+    public init(
+        fileName: String,
+        fileURL: URL,
+        sizeBytes: Int64,
+        receivedAt: Date,
+        isDirectory: Bool = false
+    ) {
+        self.fileName = fileName
+        self.fileURL = fileURL
+        self.sizeBytes = sizeBytes
+        self.receivedAt = receivedAt
+        self.isDirectory = isDirectory
+    }
 }
 
 @MainActor
 public final class WiFiTransferServer: ObservableObject {
     @Published public private(set) var isRunning: Bool = false
+    @Published public private(set) var activePort: UInt16 = 0
     @Published public private(set) var serverURLString: String = ""
     @Published public private(set) var webDAVURLString: String = ""
     @Published public private(set) var statusMessage: String = "未启动"
@@ -21,27 +37,41 @@ public final class WiFiTransferServer: ObservableObject {
     public let inboxDirectory: URL
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "io.galnexus.wifi-transfer", qos: .utility)
+    private static let streamChunkSize = 65_536
+    private static let maxHeaderBytes = 65_536
+    private static let tempUploadPrefix = ".galupload-"
 
     public init(baseDirectory: URL? = nil) {
         let docs = baseDirectory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         self.inboxDirectory = docs.appendingPathComponent("Inbox", isDirectory: true)
         try? FileManager.default.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
+        cleanupStaleTempUploads()
         refreshInboxListing()
     }
 
     public func start(preferredPort: UInt16 = 8080) {
         guard !isRunning else { return }
         try? FileManager.default.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
-        startListener(port: NWEndpoint.Port(rawValue: preferredPort), allowFallback: true)
+        if preferredPort == 0 {
+            startListener(port: nil, allowFallback: false)
+        } else {
+            startListener(port: NWEndpoint.Port(rawValue: preferredPort), allowFallback: true)
+        }
     }
 
     public func stop() {
         listener?.cancel()
         listener = nil
         isRunning = false
+        activePort = 0
         serverURLString = ""
         webDAVURLString = ""
         statusMessage = "已停止"
+    }
+
+    public func deleteInboxItem(_ item: ReceivedTransferFile) {
+        try? FileManager.default.removeItem(at: item.fileURL)
+        refreshInboxListing()
     }
 
     public func refreshInboxListing() {
@@ -54,17 +84,33 @@ public final class WiFiTransferServer: ObservableObject {
             return
         }
         receivedFiles = urls
-            .filter { ((try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false) == false }
+            .filter { !$0.lastPathComponent.hasPrefix(Self.tempUploadPrefix) }
             .map { url in
-                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
+                let isDir = vals?.isDirectory ?? false
                 return ReceivedTransferFile(
                     fileName: url.lastPathComponent,
                     fileURL: url,
-                    sizeBytes: Int64(vals?.fileSize ?? 0),
-                    receivedAt: vals?.contentModificationDate ?? Date()
+                    sizeBytes: isDir ? 0 : Int64(vals?.fileSize ?? 0),
+                    receivedAt: vals?.contentModificationDate ?? Date(),
+                    isDirectory: isDir
                 )
             }
-            .sorted { $0.receivedAt > $1.receivedAt }
+            .sorted {
+                if $0.isDirectory != $1.isDirectory {
+                    return $0.isDirectory && !$1.isDirectory
+                }
+                return $0.receivedAt > $1.receivedAt
+            }
+    }
+
+    private func cleanupStaleTempUploads() {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in urls where url.lastPathComponent.hasPrefix(Self.tempUploadPrefix) {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private func startListener(port: NWEndpoint.Port?, allowFallback: Bool) {
@@ -84,22 +130,25 @@ public final class WiFiTransferServer: ObservableObject {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        let activePort = newListener.port?.rawValue ?? 8080
+                        let portValue = newListener.port?.rawValue ?? 8080
                         let ip = Self.currentWiFiIPv4() ?? "127.0.0.1"
                         self.isRunning = true
-                        self.serverURLString = "http://\(ip):\(activePort)/"
-                        self.webDAVURLString = "http://\(ip):\(activePort)/webdav/"
-                        self.statusMessage = "运行中（支持浏览器上传与 WebDAV 挂载）"
+                        self.activePort = portValue
+                        self.serverURLString = "http://\(ip):\(portValue)/"
+                        self.webDAVURLString = "http://\(ip):\(portValue)/webdav/"
+                        self.statusMessage = "运行中（流式上传与 WebDAV 挂载）"
                     case .failed(let err):
                         if allowFallback && port != nil {
                             newListener.cancel()
                             self.startListener(port: nil, allowFallback: false)
                         } else {
                             self.isRunning = false
+                            self.activePort = 0
                             self.statusMessage = "启动失败: \(err.localizedDescription)"
                         }
                     case .cancelled:
                         self.isRunning = false
+                        self.activePort = 0
                     default:
                         break
                     }
@@ -125,55 +174,226 @@ public final class WiFiTransferServer: ObservableObject {
         }
     }
 
+    private struct RequestHeader {
+        let method: String
+        let target: String
+        let headers: [String: String]
+        let contentLength: Int64?
+        let expectsContinue: Bool
+    }
+
+    private final class UploadWriter: @unchecked Sendable {
+        let tempURL: URL
+        private var fileHandle: FileHandle?
+        var bytesWritten: Int64 = 0
+        private var closed = false
+
+        init(inboxDirectory: URL) throws {
+            let name = "\(WiFiTransferServer.tempUploadPrefix)\(UUID().uuidString).tmp"
+            self.tempURL = inboxDirectory.appendingPathComponent(name)
+            guard FileManager.default.createFile(atPath: tempURL.path, contents: nil) else {
+                throw NSError(domain: "GalNexus.WiFiTransfer", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法创建临时上传文件"])
+            }
+            self.fileHandle = try FileHandle(forWritingTo: tempURL)
+        }
+
+        func append(_ data: Data) throws {
+            guard !data.isEmpty, !closed, let handle = fileHandle else { return }
+            try handle.write(contentsOf: data)
+            bytesWritten += Int64(data.count)
+        }
+
+        func close() {
+            guard !closed else { return }
+            closed = true
+            try? fileHandle?.close()
+            fileHandle = nil
+        }
+
+        func abort() {
+            close()
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+    }
+
+    private final class ConnectionState: @unchecked Sendable {
+        var headerBuffer = Data()
+        var writer: UploadWriter?
+        var parsedHeader: RequestHeader?
+    }
+
     nonisolated private static func handleConnection(
         _ connection: NWConnection,
         inboxDirectory: URL,
         queue: DispatchQueue,
         onFilesChanged: @escaping @Sendable () -> Void
     ) {
-        final class BufferBox: @unchecked Sendable {
-            var data = Data()
+        connection.start(queue: queue)
+        let state = ConnectionState()
+        let sep = Data("\r\n\r\n".utf8)
+
+        func abortAndCancel() {
+            state.writer?.abort()
+            state.writer = nil
+            connection.cancel()
         }
 
-        connection.start(queue: queue)
-        let buffer = BufferBox()
+        func finishUpload(header: RequestHeader, writer: UploadWriter) {
+            writer.close()
+            state.writer = nil
+            let response = finalizeStreamingUpload(
+                header: header,
+                tempURL: writer.tempURL,
+                receivedBytes: writer.bytesWritten,
+                inboxDirectory: inboxDirectory,
+                onFilesChanged: onFilesChanged
+            )
+            sendAndClose(connection, response: response)
+        }
 
-        func receiveLoop() {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
+        func receiveBodyLoop(header: RequestHeader, writer: UploadWriter) {
+            if let expected = header.contentLength, writer.bytesWritten >= expected {
+                finishUpload(header: header, writer: writer)
+                return
+            }
+            let remaining = header.contentLength.map { max(1, Int(min(Int64(streamChunkSize), $0 - writer.bytesWritten))) } ?? streamChunkSize
+            connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { data, _, isComplete, error in
+                if let error {
+                    _ = error
+                    abortAndCancel()
+                    return
+                }
                 if let data, !data.isEmpty {
-                    buffer.data.append(data)
-                    if let parsed = tryParseHTTPRequest(buffer: buffer.data) {
-                        let response = processRequest(parsed, inboxDirectory: inboxDirectory, onFilesChanged: onFilesChanged)
-                        sendAndClose(connection, response: response)
+                    let slice: Data
+                    if let expected = header.contentLength {
+                        let left = max(0, expected - writer.bytesWritten)
+                        slice = Int64(data.count) > left ? data.prefix(Int(left)) : data
+                    } else {
+                        slice = data
+                    }
+                    do {
+                        try writer.append(slice)
+                    } catch {
+                        writer.abort()
+                        state.writer = nil
+                        sendAndClose(
+                            connection,
+                            response: httpResponse(
+                                status: "500 Internal Server Error",
+                                contentType: "text/plain; charset=utf-8",
+                                body: Data(error.localizedDescription.utf8)
+                            )
+                        )
                         return
                     }
                 }
-                if isComplete || error != nil {
-                    if let parsed = tryParseHTTPRequest(buffer: buffer.data, forceComplete: true) {
-                        let response = processRequest(parsed, inboxDirectory: inboxDirectory, onFilesChanged: onFilesChanged)
-                        sendAndClose(connection, response: response)
+                if let expected = header.contentLength, writer.bytesWritten >= expected {
+                    finishUpload(header: header, writer: writer)
+                    return
+                }
+                if isComplete {
+                    if let expected = header.contentLength, writer.bytesWritten < expected {
+                        abortAndCancel()
                     } else {
-                        connection.cancel()
+                        finishUpload(header: header, writer: writer)
                     }
                     return
                 }
-                receiveLoop()
+                receiveBodyLoop(header: header, writer: writer)
             }
         }
-        receiveLoop()
+
+        func beginHandlingHeader(_ header: RequestHeader, initialBody: Data) {
+            state.parsedHeader = header
+            state.headerBuffer.removeAll(keepingCapacity: false)
+
+            let comps = URLComponents(string: "http://localhost\(header.target)")
+            let rawPath = comps?.path ?? "/"
+            let isStreamingUpload = (header.method == "PUT") || (header.method == "POST" && rawPath == "/upload")
+
+            if isStreamingUpload {
+                do {
+                    let writer = try UploadWriter(inboxDirectory: inboxDirectory)
+                    state.writer = writer
+                    if !initialBody.isEmpty {
+                        let slice: Data
+                        if let expected = header.contentLength {
+                            slice = Int64(initialBody.count) > expected ? initialBody.prefix(Int(expected)) : initialBody
+                        } else {
+                            slice = initialBody
+                        }
+                        try writer.append(slice)
+                    }
+                    if header.expectsContinue {
+                        let cont = Data("HTTP/1.1 100 Continue\r\n\r\n".utf8)
+                        connection.send(content: cont, completion: .contentProcessed { sendErr in
+                            if sendErr != nil {
+                                abortAndCancel()
+                                return
+                            }
+                            receiveBodyLoop(header: header, writer: writer)
+                        })
+                    } else {
+                        receiveBodyLoop(header: header, writer: writer)
+                    }
+                } catch {
+                    abortAndCancel()
+                }
+                return
+            }
+
+            dispatchNonUploadRequest(
+                header: header,
+                connection: connection,
+                inboxDirectory: inboxDirectory,
+                onFilesChanged: onFilesChanged
+            )
+        }
+
+        func receiveHeaderLoop() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: streamChunkSize) { data, _, isComplete, error in
+                if let error {
+                    _ = error
+                    abortAndCancel()
+                    return
+                }
+                if let data, !data.isEmpty {
+                    state.headerBuffer.append(data)
+                    if let headerEnd = state.headerBuffer.range(of: sep) {
+                        let headerData = state.headerBuffer.subdata(in: 0..<headerEnd.lowerBound)
+                        guard let parsed = parseHeader(headerData) else {
+                            sendAndClose(
+                                connection,
+                                response: httpResponse(status: "400 Bad Request", contentType: "text/plain", body: Data("Bad Request".utf8))
+                            )
+                            return
+                        }
+                        let initialBody = headerEnd.upperBound < state.headerBuffer.count
+                            ? state.headerBuffer.subdata(in: headerEnd.upperBound..<state.headerBuffer.count)
+                            : Data()
+                        beginHandlingHeader(parsed, initialBody: initialBody)
+                        return
+                    }
+                    if state.headerBuffer.count > maxHeaderBytes {
+                        sendAndClose(
+                            connection,
+                            response: httpResponse(status: "431 Request Header Fields Too Large", contentType: "text/plain", body: Data())
+                        )
+                        return
+                    }
+                }
+                if isComplete {
+                    abortAndCancel()
+                    return
+                }
+                receiveHeaderLoop()
+            }
+        }
+
+        receiveHeaderLoop()
     }
 
-    private struct ParsedRequest {
-        let method: String
-        let target: String
-        let headers: [String: String]
-        let body: Data
-    }
-
-    nonisolated private static func tryParseHTTPRequest(buffer: Data, forceComplete: Bool = false) -> ParsedRequest? {
-        let sep = Data("\r\n\r\n".utf8)
-        guard let headerEnd = buffer.range(of: sep) else { return nil }
-        let headerData = buffer.subdata(in: 0..<headerEnd.lowerBound)
+    nonisolated private static func parseHeader(_ headerData: Data) -> RequestHeader? {
         guard let headerText = String(data: headerData, encoding: .utf8) else { return nil }
         let lines = headerText.components(separatedBy: "\r\n")
         guard let reqLine = lines.first else { return nil }
@@ -188,147 +408,345 @@ public final class WiFiTransferServer: ObservableObject {
             headers[k] = v
         }
 
-        let bodyStart = headerEnd.upperBound
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        let availableBody = buffer.count - bodyStart
-        if availableBody < contentLength && !forceComplete {
-            return nil
-        }
-        let bodyEnd = min(buffer.count, bodyStart + max(0, contentLength))
-        let body = bodyEnd > bodyStart ? buffer.subdata(in: bodyStart..<bodyEnd) : Data()
-        return ParsedRequest(method: String(parts[0]).uppercased(), target: String(parts[1]), headers: headers, body: body)
+        let contentLength: Int64? = headers["content-length"].flatMap { Int64($0) }.map { max(0, $0) }
+        let expectsContinue = headers["expect"]?.lowercased().contains("100-continue") == true
+        return RequestHeader(
+            method: String(parts[0]).uppercased(),
+            target: String(parts[1]),
+            headers: headers,
+            contentLength: contentLength,
+            expectsContinue: expectsContinue
+        )
     }
 
-    nonisolated private static func processRequest(
-        _ req: ParsedRequest,
-        inboxDirectory: URL,
-        onFilesChanged: () -> Void
-    ) -> Data {
-        let comps = URLComponents(string: "http://localhost\(req.target)")
-        let rawPath = comps?.path ?? "/"
-        let cleanRel = sanitizeRelativePath(rawPath)
+    nonisolated private static func resolveSafeInboxURL(inboxDirectory: URL, relativePath: String) -> URL? {
+        let base = inboxDirectory.standardizedFileURL
+        let candidate = relativePath.isEmpty ? base : base.appendingPathComponent(relativePath).standardizedFileURL
+        let basePath = base.path
+        let candPath = candidate.path
+        if candPath == basePath || candPath.hasPrefix(basePath + "/") {
+            return candidate
+        }
+        return nil
+    }
 
-        // Browser Web UI
-        if req.method == "GET" && (rawPath == "/" || rawPath == "/index.html") {
-            let html = uploadWebPageHTML(inboxDirectory: inboxDirectory)
-            return httpResponse(status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))
+    nonisolated private static func finalizeStreamingUpload(
+        header: RequestHeader,
+        tempURL: URL,
+        receivedBytes: Int64,
+        inboxDirectory: URL,
+        onFilesChanged: @escaping @Sendable () -> Void
+    ) -> Data {
+        let fm = FileManager.default
+        defer {
+            if fm.fileExists(atPath: tempURL.path) {
+                try? fm.removeItem(at: tempURL)
+            }
         }
 
-        // Browser binary/multipart upload endpoint
-        if req.method == "POST" && rawPath == "/upload" {
-            let queryName = comps?.queryItems?.first(where: { $0.name == "filename" })?.value
-            let headerName = req.headers["x-file-name"]?.removingPercentEncoding
-            var targetFileName = sanitizeFileName(queryName ?? headerName ?? "")
-            var filePayload = req.body
+        let comps = URLComponents(string: "http://localhost\(header.target)")
+        let rawPath = comps?.path ?? "/"
 
-            if let ct = req.headers["content-type"], ct.lowercased().contains("multipart/form-data"),
-               let boundaryRange = ct.range(of: "boundary=") {
-                let boundary = String(ct[boundaryRange.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-                if let extracted = extractMultipartFile(body: req.body, boundary: boundary) {
-                    if targetFileName.isEmpty { targetFileName = sanitizeFileName(extracted.filename) }
-                    filePayload = extracted.data
+        if header.method == "POST" && rawPath == "/upload" {
+            let queryName = comps?.queryItems?.first(where: { $0.name == "filename" })?.value
+            let headerName = header.headers["x-file-name"]?.removingPercentEncoding
+            var targetFileName = sanitizeFileName(queryName ?? headerName ?? "")
+            var finalBytes: Int64 = receivedBytes
+
+            if let ct = header.headers["content-type"], ct.lowercased().contains("multipart/form-data"),
+               let boundaryRange = ct.range(of: "boundary=", options: .caseInsensitive) {
+                var boundary = String(ct[boundaryRange.upperBound...])
+                if let semi = boundary.firstIndex(of: ";") {
+                    boundary = String(boundary[..<semi])
+                }
+                boundary = boundary.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                let extractedURL = inboxDirectory.appendingPathComponent("\(tempUploadPrefix)mp-\(UUID().uuidString).tmp")
+                defer { try? fm.removeItem(at: extractedURL) }
+
+                do {
+                    let result = try extractMultipartFileStreaming(
+                        from: tempURL,
+                        to: extractedURL,
+                        boundary: boundary
+                    )
+                    if targetFileName.isEmpty, let mpName = result.filename, !mpName.isEmpty {
+                        targetFileName = sanitizeFileName(mpName)
+                    }
+                    if targetFileName.isEmpty {
+                        targetFileName = "upload-\(Int(Date().timeIntervalSince1970)).bin"
+                    }
+                    guard let destURL = resolveSafeInboxURL(inboxDirectory: inboxDirectory, relativePath: targetFileName) else {
+                        return httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data("Invalid path".utf8))
+                    }
+                    if fm.fileExists(atPath: destURL.path) {
+                        try fm.removeItem(at: destURL)
+                    }
+                    try fm.moveItem(at: extractedURL, to: destURL)
+                    finalBytes = result.bytesWritten
+                    onFilesChanged()
+                    let okJSON = jsonOKUpload(filename: targetFileName, bytes: finalBytes)
+                    return httpResponse(status: "200 OK", contentType: "application/json", body: okJSON)
+                } catch {
+                    return httpResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data(error.localizedDescription.utf8))
                 }
             }
 
             if targetFileName.isEmpty {
                 targetFileName = "upload-\(Int(Date().timeIntervalSince1970)).bin"
             }
-            let destURL = inboxDirectory.appendingPathComponent(targetFileName)
+            guard let destURL = resolveSafeInboxURL(inboxDirectory: inboxDirectory, relativePath: targetFileName) else {
+                return httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data("Invalid path".utf8))
+            }
             do {
-                try filePayload.write(to: destURL, options: .atomic)
+                if fm.fileExists(atPath: destURL.path) {
+                    try fm.removeItem(at: destURL)
+                }
+                try fm.moveItem(at: tempURL, to: destURL)
                 onFilesChanged()
-                let okJSON = Data("{\"ok\":true,\"filename\":\"\(targetFileName)\",\"bytes\":\(filePayload.count)}".utf8)
+                let okJSON = jsonOKUpload(filename: targetFileName, bytes: finalBytes)
                 return httpResponse(status: "200 OK", contentType: "application/json", body: okJSON)
             } catch {
-                return httpResponse(status: "500 Internal Server Error", contentType: "text/plain", body: Data(error.localizedDescription.utf8))
+                return httpResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data(error.localizedDescription.utf8))
             }
         }
 
-        // WebDAV & Direct Inbox access
+        // WebDAV PUT
+        let cleanRel = sanitizeRelativePath(rawPath)
         let davRel = cleanRel.hasPrefix("webdav/") ? String(cleanRel.dropFirst("webdav/".count)) : (cleanRel == "webdav" ? "" : cleanRel)
-        let targetURL = davRel.isEmpty ? inboxDirectory : inboxDirectory.appendingPathComponent(davRel)
+        guard !davRel.isEmpty,
+              let targetURL = resolveSafeInboxURL(inboxDirectory: inboxDirectory, relativePath: davRel) else {
+            return httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data("Forbidden".utf8))
+        }
+        do {
+            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: targetURL.path) {
+                try fm.removeItem(at: targetURL)
+            }
+            try fm.moveItem(at: tempURL, to: targetURL)
+            onFilesChanged()
+            return httpResponse(status: "201 Created", contentType: "text/plain", body: Data())
+        } catch {
+            return httpResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data(error.localizedDescription.utf8))
+        }
+    }
 
-        switch req.method {
+    nonisolated private static func jsonOKUpload(filename: String, bytes: Int64) -> Data {
+        let obj: [String: Any] = ["ok": true, "filename": filename, "bytes": bytes]
+        return (try? JSONSerialization.data(withJSONObject: obj, options: [])) ?? Data("{\"ok\":true}".utf8)
+    }
+
+    nonisolated private static func dispatchNonUploadRequest(
+        header: RequestHeader,
+        connection: NWConnection,
+        inboxDirectory: URL,
+        onFilesChanged: @escaping @Sendable () -> Void
+    ) {
+        let comps = URLComponents(string: "http://localhost\(header.target)")
+        let rawPath = comps?.path ?? "/"
+        let cleanRel = sanitizeRelativePath(rawPath)
+
+        // Browser Web UI
+        if header.method == "GET" && (rawPath == "/" || rawPath == "/index.html") {
+            let html = uploadWebPageHTML(inboxDirectory: inboxDirectory)
+            sendAndClose(connection, response: httpResponse(status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8)))
+            return
+        }
+
+        let davRel = cleanRel.hasPrefix("webdav/") ? String(cleanRel.dropFirst("webdav/".count)) : (cleanRel == "webdav" ? "" : cleanRel)
+        guard let targetURL = resolveSafeInboxURL(inboxDirectory: inboxDirectory, relativePath: davRel) else {
+            sendAndClose(connection, response: httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data("Forbidden".utf8)))
+            return
+        }
+
+        switch header.method {
         case "OPTIONS":
-            return httpResponse(
-                status: "200 OK",
-                contentType: "text/plain",
-                extraHeaders: [
-                    "DAV": "1, 2",
-                    "Allow": "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL",
-                    "MS-Author-Via": "DAV"
-                ],
-                body: Data()
+            sendAndClose(
+                connection,
+                response: httpResponse(
+                    status: "200 OK",
+                    contentType: "text/plain",
+                    extraHeaders: [
+                        "DAV": "1, 2",
+                        "Allow": "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL",
+                        "MS-Author-Via": "DAV"
+                    ],
+                    body: Data()
+                )
             )
 
         case "PROPFIND":
             let xml = buildPropfindXML(targetURL: targetURL, requestPath: rawPath)
-            return httpResponse(status: "207 Multi-Status", contentType: "application/xml; charset=utf-8", body: Data(xml.utf8))
+            sendAndClose(connection, response: httpResponse(status: "207 Multi-Status", contentType: "application/xml; charset=utf-8", body: Data(xml.utf8)))
 
         case "MKCOL":
             do {
                 try FileManager.default.createDirectory(at: targetURL, withIntermediateDirectories: true)
                 onFilesChanged()
-                return httpResponse(status: "201 Created", contentType: "text/plain", body: Data())
+                sendAndClose(connection, response: httpResponse(status: "201 Created", contentType: "text/plain", body: Data()))
             } catch {
-                return httpResponse(status: "405 Method Not Allowed", contentType: "text/plain", body: Data())
-            }
-
-        case "PUT":
-            do {
-                try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try req.body.write(to: targetURL, options: .atomic)
-                onFilesChanged()
-                return httpResponse(status: "201 Created", contentType: "text/plain", body: Data())
-            } catch {
-                return httpResponse(status: "500 Internal Server Error", contentType: "text/plain", body: Data(error.localizedDescription.utf8))
+                sendAndClose(connection, response: httpResponse(status: "405 Method Not Allowed", contentType: "text/plain", body: Data()))
             }
 
         case "DELETE":
-            guard targetURL != inboxDirectory else {
-                return httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data())
+            guard targetURL.standardizedFileURL.path != inboxDirectory.standardizedFileURL.path else {
+                sendAndClose(connection, response: httpResponse(status: "403 Forbidden", contentType: "text/plain", body: Data()))
+                return
             }
             do {
                 try FileManager.default.removeItem(at: targetURL)
                 onFilesChanged()
-                return httpResponse(status: "204 No Content", contentType: "text/plain", body: Data())
+                sendAndClose(connection, response: httpResponse(status: "204 No Content", contentType: "text/plain", body: Data()))
             } catch {
-                return httpResponse(status: "404 Not Found", contentType: "text/plain", body: Data())
+                sendAndClose(connection, response: httpResponse(status: "404 Not Found", contentType: "text/plain", body: Data()))
             }
 
         case "GET", "HEAD":
             var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir), !isDir.boolValue,
-                  let data = try? Data(contentsOf: targetURL) else {
-                return httpResponse(status: "404 Not Found", contentType: "text/plain", body: Data("Not Found".utf8))
+            guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir),
+                  !isDir.boolValue,
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
+                  let fileSize = (attrs[.size] as? NSNumber)?.int64Value else {
+                sendAndClose(connection, response: httpResponse(status: "404 Not Found", contentType: "text/plain", body: Data("Not Found".utf8)))
+                return
             }
-            return httpResponse(status: "200 OK", contentType: "application/octet-stream", body: req.method == "HEAD" ? Data() : data, overrideLength: data.count)
+            if header.method == "HEAD" {
+                sendAndClose(
+                    connection,
+                    response: httpResponse(
+                        status: "200 OK",
+                        contentType: "application/octet-stream",
+                        body: Data(),
+                        overrideLength: fileSize
+                    )
+                )
+                return
+            }
+            streamFileResponse(connection: connection, fileURL: targetURL, fileSize: fileSize)
 
         default:
-            return httpResponse(status: "405 Method Not Allowed", contentType: "text/plain", body: Data())
+            sendAndClose(connection, response: httpResponse(status: "405 Method Not Allowed", contentType: "text/plain", body: Data()))
         }
     }
 
-    nonisolated private static func extractMultipartFile(body: Data, boundary: String) -> (filename: String, data: Data)? {
+    nonisolated private static func streamFileResponse(connection: NWConnection, fileURL: URL, fileSize: Int64) {
+        guard let reader = try? FileHandle(forReadingFrom: fileURL) else {
+            sendAndClose(connection, response: httpResponse(status: "500 Internal Server Error", contentType: "text/plain", body: Data()))
+            return
+        }
+        let headerStr = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
+        func pumpNextChunk() {
+            let chunk: Data
+            do {
+                chunk = try reader.read(upToCount: streamChunkSize) ?? Data()
+            } catch {
+                try? reader.close()
+                connection.cancel()
+                return
+            }
+            if chunk.isEmpty {
+                try? reader.close()
+                connection.cancel()
+                return
+            }
+            connection.send(content: chunk, completion: .contentProcessed { err in
+                if err != nil {
+                    try? reader.close()
+                    connection.cancel()
+                    return
+                }
+                pumpNextChunk()
+            })
+        }
+
+        connection.send(content: Data(headerStr.utf8), completion: .contentProcessed { err in
+            if err != nil {
+                try? reader.close()
+                connection.cancel()
+                return
+            }
+            pumpNextChunk()
+        })
+    }
+
+    nonisolated private static func extractMultipartFileStreaming(
+        from sourceURL: URL,
+        to destURL: URL,
+        boundary: String
+    ) throws -> (filename: String?, bytesWritten: Int64) {
+        let reader = try FileHandle(forReadingFrom: sourceURL)
+        defer { try? reader.close() }
+
+        let totalSize = (try? FileManager.default.attributesOfItem(atPath: sourceURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let headReadLen = Int(min(totalSize, Int64(maxHeaderBytes)))
+        let headData = try reader.read(upToCount: headReadLen) ?? Data()
+
         let marker = Data("--\(boundary)".utf8)
         let headerSep = Data("\r\n\r\n".utf8)
-        guard let first = body.range(of: marker),
-              let hdrEnd = body.range(of: headerSep, in: first.upperBound..<body.count) else {
-            return nil
+        guard let first = headData.range(of: marker),
+              let hdrEnd = headData.range(of: headerSep, in: first.upperBound..<headData.count) else {
+            throw NSError(domain: "GalNexus.WiFiTransfer", code: -2, userInfo: [NSLocalizedDescriptionKey: "无效的 multipart 上传格式"])
         }
-        let hdrData = body.subdata(in: first.upperBound..<hdrEnd.lowerBound)
+
+        let hdrData = headData.subdata(in: first.upperBound..<hdrEnd.lowerBound)
         let hdrStr = String(data: hdrData, encoding: .utf8) ?? ""
-        var filename = "upload.zip"
+        var filename: String?
         if let fnStart = hdrStr.range(of: "filename=\"") {
             let tail = hdrStr[fnStart.upperBound...]
             if let fnEnd = tail.firstIndex(of: "\"") {
                 filename = String(tail[..<fnEnd])
             }
         }
-        let dataStart = hdrEnd.upperBound
+
+        let payloadStartOffset = Int64(hdrEnd.upperBound)
         let endMarker = Data("\r\n--\(boundary)".utf8)
-        let dataEnd = body.range(of: endMarker, in: dataStart..<body.count)?.lowerBound ?? body.count
-        return (filename, body.subdata(in: dataStart..<dataEnd))
+
+        guard FileManager.default.createFile(atPath: destURL.path, contents: nil) else {
+            throw NSError(domain: "GalNexus.WiFiTransfer", code: -3, userInfo: [NSLocalizedDescriptionKey: "无法创建目标文件"])
+        }
+        let writer = try FileHandle(forWritingTo: destURL)
+        defer { try? writer.close() }
+
+        try reader.seek(toOffset: UInt64(payloadStartOffset))
+        var carry = Data()
+        var written: Int64 = 0
+        let overlap = endMarker.count
+
+        while true {
+            let chunk = try reader.read(upToCount: streamChunkSize) ?? Data()
+            if chunk.isEmpty {
+                if let endRange = carry.range(of: endMarker) {
+                    let tail = carry.subdata(in: 0..<endRange.lowerBound)
+                    if !tail.isEmpty {
+                        try writer.write(contentsOf: tail)
+                        written += Int64(tail.count)
+                    }
+                } else if !carry.isEmpty {
+                    try writer.write(contentsOf: carry)
+                    written += Int64(carry.count)
+                }
+                break
+            }
+
+            carry.append(chunk)
+            if let endRange = carry.range(of: endMarker) {
+                let tail = carry.subdata(in: 0..<endRange.lowerBound)
+                if !tail.isEmpty {
+                    try writer.write(contentsOf: tail)
+                    written += Int64(tail.count)
+                }
+                break
+            }
+
+            if carry.count > overlap {
+                let flushCount = carry.count - overlap
+                let flushSlice = carry.subdata(in: 0..<flushCount)
+                try writer.write(contentsOf: flushSlice)
+                written += Int64(flushSlice.count)
+                carry.removeFirst(flushCount)
+            }
+        }
+
+        return (filename, written)
     }
 
     nonisolated private static func buildPropfindXML(targetURL: URL, requestPath: String) -> String {
@@ -359,7 +777,7 @@ public final class WiFiTransferServer: ObservableObject {
             appendEntry(href: normalizedReq, url: targetURL, isDir: isDir.boolValue)
             if isDir.boolValue,
                let children = try? fm.contentsOfDirectory(at: targetURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-                for child in children {
+                for child in children where !child.lastPathComponent.hasPrefix(tempUploadPrefix) {
                     let childIsDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                     appendEntry(href: "\(normalizedReq)\(child.lastPathComponent)\(childIsDir ? "/" : "")", url: child, isDir: childIsDir)
                 }
@@ -369,12 +787,18 @@ public final class WiFiTransferServer: ObservableObject {
     }
 
     nonisolated private static func uploadWebPageHTML(inboxDirectory: URL) -> String {
-        let items = (try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
-        let rows = items.map { url -> String in
-            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            let mb = String(format: "%.2f", Double(sz) / 1048576.0)
-            return "<li>\(url.lastPathComponent) (\(mb) MB)</li>"
-        }.joined()
+        let items = (try? FileManager.default.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        let rows = items
+            .filter { !$0.lastPathComponent.hasPrefix(tempUploadPrefix) }
+            .map { url -> String in
+                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                if vals?.isDirectory == true {
+                    return "<li>[文件夹] \(url.lastPathComponent)</li>"
+                }
+                let sz = vals?.fileSize ?? 0
+                let mb = String(format: "%.2f", Double(sz) / 1048576.0)
+                return "<li>\(url.lastPathComponent) (\(mb) MB)</li>"
+            }.joined()
         return """
         <!doctype html>
         <html lang="zh-CN">
@@ -388,14 +812,14 @@ public final class WiFiTransferServer: ObservableObject {
         </style></head>
         <body>
           <div class="card">
-            <h2>GalNexus 局域网传包中心</h2>
-            <p>支持直接上传 <code>.zip / .rar / .7z</code> 游戏压缩包，或通过 WebDAV (<code>/webdav/</code>) 挂载传输整文件夹。</p>
+            <h2>GalNexus 局域网传包中心（流式低内存版）</h2>
+            <p>支持直接上传 <code>.zip / .rar / .7z / .apk</code> 大型游戏包，或通过 WebDAV (<code>/webdav/</code>) 挂载传输整文件夹。</p>
             <input id="file" type="file" multiple />
             <button onclick="upload()">开始上传</button>
             <progress id="prog" value="0" max="100"></progress>
             <p id="status"></p>
           </div>
-          <div class="card"><h3>Inbox 当前文件</h3><ul>\(rows)</ul></div>
+          <div class="card"><h3>Inbox 当前内容</h3><ul>\(rows)</ul></div>
           <script>
             async function upload(){
               const input=document.getElementById('file');
@@ -436,9 +860,9 @@ public final class WiFiTransferServer: ObservableObject {
         contentType: String,
         extraHeaders: [String: String] = [:],
         body: Data,
-        overrideLength: Int? = nil
+        overrideLength: Int64? = nil
     ) -> Data {
-        var header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(overrideLength ?? body.count)\r\nConnection: close\r\n"
+        var header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(overrideLength ?? Int64(body.count))\r\nConnection: close\r\n"
         for (k, v) in extraHeaders {
             header += "\(k): \(v)\r\n"
         }

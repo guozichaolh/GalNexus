@@ -100,6 +100,26 @@ public final class GameLibraryStore: ObservableObject {
         return entry
     }
 
+    @discardableResult
+    public func importSandboxFolder(from folderURL: URL, moveSource: Bool = true) throws -> GameEntry {
+        let folderName = UUID().uuidString
+        let destURL = gamesSandboxDirectory.appendingPathComponent(folderName, isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: gamesSandboxDirectory, withIntermediateDirectories: true)
+        if moveSource {
+            try fm.moveItem(at: folderURL, to: destURL)
+        } else {
+            try fm.copyItem(at: folderURL, to: destURL)
+        }
+        let detection = EngineDetector.detect(at: destURL)
+        let title = folderURL.lastPathComponent
+        return registerSandboxGame(
+            title: title.isEmpty ? "Imported Game" : title,
+            folderName: folderName,
+            detection: detection
+        )
+    }
+
     public func resolveLocation(for game: GameEntry) throws -> ResolvedGameLocation {
         switch game.storageMode {
         case .localSandbox:
@@ -166,8 +186,17 @@ public final class GameLibraryStore: ObservableObject {
             try? FileManager.default.removeItem(at: gameDir)
         }
         if deleteSaveData {
-            let saveDir = savesDirectory.appendingPathComponent(removed.id.uuidString, isDirectory: true)
-            try? FileManager.default.removeItem(at: saveDir)
+            let fm = FileManager.default
+            let webSaveDir = savesDirectory.appendingPathComponent(removed.id.uuidString, isDirectory: true)
+            try? fm.removeItem(at: webSaveDir)
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let nativeSaveDir = docs.appendingPathComponent("GalNexusSaves/\(removed.id.uuidString)", isDirectory: true)
+                try? fm.removeItem(at: nativeSaveDir)
+            }
+            if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                let nativeCacheDir = caches.appendingPathComponent("GalCoreCache/\(removed.id.uuidString)", isDirectory: true)
+                try? fm.removeItem(at: nativeCacheDir)
+            }
         }
         persist()
     }
