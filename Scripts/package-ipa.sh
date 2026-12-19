@@ -8,7 +8,7 @@ fi
 
 APP_PATH="$1"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_IPA="${2:-${ROOT_DIR}/dist/GalNexus-v1.0.0-unsigned.ipa}"
+OUT_IPA="${2:-${ROOT_DIR}/dist/GalNexus-v1.1.0-unsigned.ipa}"
 
 if [[ ! -d "${APP_PATH}" ]]; then
   echo "ERROR: .app bundle not found at ${APP_PATH}" >&2
@@ -30,12 +30,19 @@ if ! lipo -info "${BIN_PATH}" | grep -q "arm64"; then
 fi
 
 echo "==> Verifying Info.plist and required production resources"
-python3 - "${APP_PATH}" <<'PY'
+python3 - "${APP_PATH}" "${ROOT_DIR}/project.yml" <<'PY'
 import os
 import plistlib
+import re
 import sys
 
 app = sys.argv[1]
+project_yml = sys.argv[2]
+with open(project_yml, "r", encoding="utf-8") as yf:
+    yml_text = yf.read()
+m = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', yml_text)
+expected_version = m.group(1) if m else "1.1.0"
+
 plist_path = os.path.join(app, "Info.plist")
 if not os.path.isfile(plist_path):
     raise SystemExit(f"ERROR: Missing Info.plist at {plist_path}")
@@ -54,7 +61,7 @@ def require_nonempty(key, kind):
         raise SystemExit(f"ERROR: Info.plist[{key}] must be a non-empty {kind.__name__}, got {val!r}")
 
 require_eq("CFBundleIdentifier", "io.galnexus.app")
-require_eq("CFBundleShortVersionString", "1.0.0")
+require_eq("CFBundleShortVersionString", expected_version)
 require_nonempty("UILaunchScreen", dict)
 require_eq("UIFileSharingEnabled", True)
 require_eq("LSSupportsOpeningDocumentsInPlace", True)
@@ -67,6 +74,7 @@ require_nonempty("UTImportedTypeDeclarations", list)
 require_nonempty("UISupportedInterfaceOrientations", list)
 
 required_paths = [
+    "Assets.car",
     "galnexus_web_bridge.js",
     "GalNexusFallbackCJK.ttf",
     "renpy_runtime.zip",

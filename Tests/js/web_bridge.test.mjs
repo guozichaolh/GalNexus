@@ -288,3 +288,18 @@ test("exposes Tyranor-grade NW.js fs/path/process/nw shim over /__galnexus__/api
   assert.equal(fakeWindow.process.cwd(), "/__galnexus_root__");
   assert.ok(fakeWindow.nw.App);
 });
+
+test("supports emulation speed multiplier via set_speed action", () => {
+  const { fakeWindow, fakeVideo } = createMockBrowserHarness({
+    localStorageSnapshot: {},
+    indexedDBSnapshot: {},
+    fontCSS: "",
+    textHookEnabled: false
+  });
+  assert.equal(fakeWindow.__galnexusDispatchAction("set_speed", { speed: 2.0 }), true);
+  assert.equal(fakeVideo.playbackRate, 2.0);
+  assert.equal(fakeWindow.__galnexusSetSpeed(0.5), 0.5);
+  assert.equal(fakeVideo.playbackRate, 0.5);
+  assert.equal(fakeWindow.__galnexusSetSpeed(10.0), 4.0);
+  assert.equal(fakeVideo.playbackRate, 4.0);
+});

@@ -11,6 +11,8 @@ public final class AppContainer: ObservableObject {
     public let archiveService: ArchiveImportService
     public let wifiServer: WiFiTransferServer
     public let artworkService: AnimeArtworkService
+    public let themeManager: AnimeThemeManager
+    public let controllerManager: PhysicalControllerManager
     @Published public var pendingIncomingURL: URL?
 
     public init() {
@@ -22,6 +24,8 @@ public final class AppContainer: ObservableObject {
         self.archiveService = ArchiveImportService()
         self.wifiServer = WiFiTransferServer()
         self.artworkService = AnimeArtworkService()
+        self.themeManager = AnimeThemeManager()
+        self.controllerManager = PhysicalControllerManager()
     }
 
     public func handleScenePhaseChange(isActive: Bool, isBackground: Bool) {

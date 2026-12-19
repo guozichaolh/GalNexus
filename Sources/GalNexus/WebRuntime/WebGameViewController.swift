@@ -164,6 +164,90 @@ public final class WebGameSessionCoordinator: NSObject, ObservableObject, WKNavi
         webView?.evaluateJavaScript("window.__galnexusSetTextHookEnabled && window.__galnexusSetTextHookEnabled(\(enabled ? "true" : "false"));", completionHandler: nil)
     }
 
+    public func setEmulationSpeed(_ speed: EmulationSpeedMultiplier) {
+        dispatchAction("set_speed", payloadJSON: "{speed:\(speed.rawValue)}")
+    }
+
+    @MainActor
+    public func handleEmulatorBindingPress(
+        _ binding: EmulatorKeyBinding,
+        onToggleSpeed: () -> Void = {}
+    ) {
+        if let spec = binding.virtualKeySpec {
+            sendVirtualKey(isDown: true, spec: spec)
+            return
+        }
+        switch binding {
+        case .actionQuickSave:
+            saveState(slot: 0)
+        case .actionQuickLoad:
+            loadState(slot: 0)
+        case .actionScreenshot:
+            captureScreenshot()
+        case .actionFastForwardToggle:
+            onToggleSpeed()
+        default:
+            if let action = binding.webAction {
+                dispatchAction(action)
+            }
+        }
+    }
+
+    @MainActor
+    public func handleEmulatorBindingRelease(_ binding: EmulatorKeyBinding) {
+        if let spec = binding.virtualKeySpec {
+            sendVirtualKey(isDown: false, spec: spec)
+            return
+        }
+        if binding == .actionSkipHold {
+            dispatchAction("skip_hold_end")
+        }
+    }
+
+    public func listSaveSlots(maxSlots: Int = 6) -> [SaveStateSlotInfo] {
+        (0..<maxSlots).map { slot in
+            let meta = saveStore.slotMetadata(slot: slot)
+            let thumbURL = saveStore.slotThumbnailURL(for: slot)
+            let thumb = meta.exists ? UIImage(contentsOfFile: thumbURL.path) : nil
+            return SaveStateSlotInfo(
+                slot: slot,
+                exists: meta.exists,
+                updatedAt: meta.updatedAt,
+                fileSizeBytes: meta.sizeBytes,
+                thumbnail: thumb
+            )
+        }
+    }
+
+    @MainActor
+    public func saveState(slot: Int) {
+        dispatchAction("flush_storage")
+        let saved = saveStore.saveSlotSnapshot(slot: slot)
+        if saved, let webView {
+            let thumbURL = saveStore.slotThumbnailURL(for: slot)
+            webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
+                if let png = image?.pngData() {
+                    try? png.write(to: thumbURL, options: .atomic)
+                }
+            }
+        }
+        showToast(saved ? "已保存 Web 存档槽 Slot \(slot)" : "存档槽保存失败")
+    }
+
+    @MainActor
+    public func loadState(slot: Int) {
+        guard saveStore.loadSlotSnapshot(slot: slot) else {
+            showToast("Slot \(slot) 暂无存档")
+            return
+        }
+        showToast("已读取 Web 存档槽 Slot \(slot)")
+        webView?.reload()
+    }
+
+    public func deleteSaveSlot(slot: Int) {
+        saveStore.deleteSlotSnapshot(slot: slot)
+    }
+
     public func flushStorage() {
         dispatchAction("flush_storage")
         showToast("已同步存档到本地沙盒")

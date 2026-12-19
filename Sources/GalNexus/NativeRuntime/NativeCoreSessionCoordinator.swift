@@ -40,6 +40,8 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     @Published public private(set) var isStarting: Bool = true
     @Published public private(set) var loadError: String?
     @Published public private(set) var toastMessage: String?
+    @Published public private(set) var currentFPS: Double = 0
+    public var emulationSpeed: EmulationSpeedMultiplier = .x1
 
     public let game: GameEntry
     private let library: GameLibraryStore
@@ -59,6 +61,9 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     private var hasStartedCore = false
     private var hasCleanedUp = false
     private var memPressureToken: UUID?
+    private var speedStepAccumulator: Double = 0
+    private var fpsFrameCount: Int = 0
+    private var fpsWindowStart: CFTimeInterval = 0
 
     public init(
         game: GameEntry,
@@ -262,18 +267,43 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         guard let handle = coreHandle else { return }
         var ev = gal_input_event_t()
         ev.type = isDown ? GAL_INPUT_KEY_DOWN : GAL_INPUT_KEY_UP
-        // Map common keyCode integers to SDLK constants
-        switch spec.keyCode {
-        case 37: ev.key_code = 0x40000050 // SDLK_LEFT
-        case 38: ev.key_code = 0x40000052 // SDLK_UP
-        case 39: ev.key_code = 0x4000004F // SDLK_RIGHT
-        case 40: ev.key_code = 0x40000051 // SDLK_DOWN
-        case 13: ev.key_code = 13         // SDLK_RETURN
-        case 27: ev.key_code = 27         // SDLK_ESCAPE
-        case 16: ev.key_code = 0x400000E1 // SDLK_LSHIFT
-        default: ev.key_code = UInt32(spec.keyCode)
-        }
+        ev.key_code = spec.sdlKeyCode
         gal_core_send_input(handle, &ev)
+    }
+
+    public func handleEmulatorBindingPress(
+        _ binding: EmulatorKeyBinding,
+        onToggleSpeed: () -> Void = {},
+        onScreenshot: (() -> Void)? = nil
+    ) {
+        if let spec = binding.virtualKeySpec {
+            sendVirtualKey(isDown: true, spec: spec)
+            return
+        }
+        switch binding {
+        case .actionQuickSave:
+            quickSave()
+        case .actionQuickLoad:
+            quickLoad()
+        case .actionScreenshot:
+            (onScreenshot ?? captureScreenshot)()
+        case .actionFastForwardToggle:
+            onToggleSpeed()
+        default:
+            if let action = binding.nativeAction {
+                sendAction(action)
+            }
+        }
+    }
+
+    public func handleEmulatorBindingRelease(_ binding: EmulatorKeyBinding) {
+        if let spec = binding.virtualKeySpec {
+            sendVirtualKey(isDown: false, spec: spec)
+            return
+        }
+        if binding == .actionSkipHold {
+            sendAction(GAL_ACTION_SKIP_HOLD_END)
+        }
     }
 
     public func setTextHookEnabled(_ enabled: Bool) {
@@ -282,15 +312,49 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     }
 
     public func quickSave() {
+        saveState(slot: 0)
+    }
+
+    public func quickLoad() {
+        loadState(slot: 0)
+    }
+
+    public func listSaveSlots(maxSlots: Int = 6) -> [SaveStateSlotInfo] {
+        guard let saveDir = saveDirectoryURL else {
+            return (0..<maxSlots).map { SaveStateSlotInfo(slot: $0, exists: false) }
+        }
+        let fm = FileManager.default
+        return (0..<maxSlots).map { slot in
+            let fileURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
+            let thumbURL = saveDir.appendingPathComponent("slot_\(slot).png")
+            guard fm.fileExists(atPath: fileURL.path),
+                  let attrs = try? fm.attributesOfItem(atPath: fileURL.path) else {
+                return SaveStateSlotInfo(slot: slot, exists: false)
+            }
+            let thumb = UIImage(contentsOfFile: thumbURL.path)
+            return SaveStateSlotInfo(
+                slot: slot,
+                exists: true,
+                updatedAt: attrs[.modificationDate] as? Date,
+                fileSizeBytes: (attrs[.size] as? NSNumber)?.int64Value ?? 0,
+                thumbnail: thumb
+            )
+        }
+    }
+
+    public func saveState(slot: Int) {
         guard let handle = coreHandle else { return }
         if let saveDir = saveDirectoryURL {
             try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
-            let slotURL = saveDir.appendingPathComponent("quicksave_slot0.sav")
+            let slotURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
             let rc = slotURL.path.withCString { cPath in
-                gal_core_save_state(handle, 0, cPath)
+                gal_core_save_state(handle, UInt32(slot), cPath)
             }
             if rc == GAL_OK {
-                showToast("已保存即时存档（Slot 0）")
+                if let png = captureCurrentFramePNGData() {
+                    try? png.write(to: saveDir.appendingPathComponent("slot_\(slot).png"), options: .atomic)
+                }
+                showToast("已保存即时存档（Slot \(slot)）")
                 return
             }
         }
@@ -298,16 +362,16 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         showToast("已触发核心快速存档")
     }
 
-    public func quickLoad() {
+    public func loadState(slot: Int) {
         guard let handle = coreHandle else { return }
         if let saveDir = saveDirectoryURL {
-            let slotURL = saveDir.appendingPathComponent("quicksave_slot0.sav")
+            let slotURL = saveDir.appendingPathComponent("quicksave_slot\(slot).sav")
             if FileManager.default.fileExists(atPath: slotURL.path) {
                 let rc = slotURL.path.withCString { cPath in
-                    gal_core_load_state(handle, 0, cPath)
+                    gal_core_load_state(handle, UInt32(slot), cPath)
                 }
                 if rc == GAL_OK {
-                    showToast("已读取即时存档（Slot 0）")
+                    showToast("已读取即时存档（Slot \(slot)）")
                     return
                 }
             }
@@ -316,8 +380,13 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
         showToast("已触发核心快速读档")
     }
 
-    public func captureScreenshot() {
-        var pngData: Data?
+    public func deleteSaveSlot(slot: Int) {
+        guard let saveDir = saveDirectoryURL else { return }
+        try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("quicksave_slot\(slot).sav"))
+        try? FileManager.default.removeItem(at: saveDir.appendingPathComponent("slot_\(slot).png"))
+    }
+
+    private func captureCurrentFramePNGData() -> Data? {
         var surface = gal_video_surface_t()
         var pixelCopy: Data?
         var imgWidth = 0
@@ -366,25 +435,26 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
                    shouldInterpolate: false,
                    intent: .defaultIntent
                ) {
-                pngData = UIImage(cgImage: cgImage).pngData()
+                return UIImage(cgImage: cgImage).pngData()
             }
         }
 
-        if pngData == nil {
-            let window = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow)
-            if let window {
-                let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-                let image = renderer.image { _ in
-                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-                }
-                pngData = image.pngData()
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        if let window {
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+            let image = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             }
+            return image.pngData()
         }
+        return nil
+    }
 
-        guard let pngData,
+    public func captureScreenshot() {
+        guard let pngData = captureCurrentFramePNGData(),
               let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             showToast("截图失败")
             return
@@ -444,10 +514,37 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
 
     @objc private func handleFrameTick(_ link: CADisplayLink) {
         guard let handle = coreHandle else { return }
-        let dt = link.targetTimestamp - link.timestamp
-        let rc = gal_core_frame_step(handle, dt > 0 ? dt : (1.0 / 60.0))
-        if rc == GAL_ERR_CANCELLED {
-            showToast("游戏已退出")
+        let rawDt = link.targetTimestamp - link.timestamp
+        let baseDt = rawDt > 0 ? rawDt : (1.0 / 60.0)
+        let speed = emulationSpeed.rawValue
+
+        if speed <= 1.0 {
+            let rc = gal_core_frame_step(handle, baseDt * speed)
+            if rc == GAL_ERR_CANCELLED {
+                showToast("游戏已退出")
+            }
+            fpsFrameCount += 1
+        } else {
+            speedStepAccumulator += speed
+            let steps = min(3, Int(speedStepAccumulator))
+            speedStepAccumulator -= Double(steps)
+            for _ in 0..<max(1, steps) {
+                let rc = gal_core_frame_step(handle, baseDt)
+                if rc == GAL_ERR_CANCELLED {
+                    showToast("游戏已退出")
+                    break
+                }
+                fpsFrameCount += 1
+            }
+        }
+
+        let now = CACurrentMediaTime()
+        if fpsWindowStart == 0 {
+            fpsWindowStart = now
+        } else if now - fpsWindowStart >= 1.0 {
+            currentFPS = Double(fpsFrameCount) / (now - fpsWindowStart)
+            fpsFrameCount = 0
+            fpsWindowStart = now
         }
     }
 

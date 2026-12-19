@@ -52,6 +52,7 @@ public struct GestureConfig: Codable, Hashable {
     public var showVirtualPad: Bool
     public var respectSafeArea: Bool
     public var orientationLock: ScreenOrientationLock
+    public var emulatorProfile: EmulatorControlProfile
 
     public init(
         singleFingerTap: GalTouchAction = .confirm,
@@ -62,7 +63,8 @@ public struct GestureConfig: Codable, Hashable {
         longPressDurationSec: Double = 0.45,
         showVirtualPad: Bool = false,
         respectSafeArea: Bool = false,
-        orientationLock: ScreenOrientationLock = .auto
+        orientationLock: ScreenOrientationLock = .auto,
+        emulatorProfile: EmulatorControlProfile = EmulatorControlProfile()
     ) {
         self.singleFingerTap = singleFingerTap
         self.twoFingerTap = twoFingerTap
@@ -73,6 +75,34 @@ public struct GestureConfig: Codable, Hashable {
         self.showVirtualPad = showVirtualPad
         self.respectSafeArea = respectSafeArea
         self.orientationLock = orientationLock
+        self.emulatorProfile = emulatorProfile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case singleFingerTap
+        case twoFingerTap
+        case twoFingerSwipeDown
+        case longPress
+        case threeFingerTap
+        case longPressDurationSec
+        case showVirtualPad
+        case respectSafeArea
+        case orientationLock
+        case emulatorProfile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.singleFingerTap = try c.decodeIfPresent(GalTouchAction.self, forKey: .singleFingerTap) ?? .confirm
+        self.twoFingerTap = try c.decodeIfPresent(GalTouchAction.self, forKey: .twoFingerTap) ?? .cancelMenu
+        self.twoFingerSwipeDown = try c.decodeIfPresent(GalTouchAction.self, forKey: .twoFingerSwipeDown) ?? .backlog
+        self.longPress = try c.decodeIfPresent(GalTouchAction.self, forKey: .longPress) ?? .skipHold
+        self.threeFingerTap = try c.decodeIfPresent(GalTouchAction.self, forKey: .threeFingerTap) ?? .hideUIToggle
+        self.longPressDurationSec = try c.decodeIfPresent(Double.self, forKey: .longPressDurationSec) ?? 0.45
+        self.showVirtualPad = try c.decodeIfPresent(Bool.self, forKey: .showVirtualPad) ?? false
+        self.respectSafeArea = try c.decodeIfPresent(Bool.self, forKey: .respectSafeArea) ?? false
+        self.orientationLock = try c.decodeIfPresent(ScreenOrientationLock.self, forKey: .orientationLock) ?? .auto
+        self.emulatorProfile = try c.decodeIfPresent(EmulatorControlProfile.self, forKey: .emulatorProfile) ?? EmulatorControlProfile()
     }
 
     public static func defaultConfig(for engine: EngineType) -> GestureConfig {
@@ -85,7 +115,8 @@ public struct GestureConfig: Codable, Hashable {
             longPressDurationSec: 0.45,
             showVirtualPad: engine.defaultVirtualPadEnabled,
             respectSafeArea: false,
-            orientationLock: engine.camp == .campA ? .auto : .landscape
+            orientationLock: engine.camp == .campA ? .auto : .landscape,
+            emulatorProfile: EmulatorControlProfile.defaultProfile(for: engine)
         )
     }
 }

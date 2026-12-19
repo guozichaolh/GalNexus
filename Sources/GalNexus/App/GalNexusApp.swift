@@ -32,6 +32,8 @@ public struct GalNexusApp: App {
                 .environmentObject(container.archiveService)
                 .environmentObject(container.wifiServer)
                 .environmentObject(container.artworkService)
+                .environmentObject(container.themeManager)
+                .environmentObject(container.controllerManager)
                 .onOpenURL { url in
                     container.pendingIncomingURL = url
                 }

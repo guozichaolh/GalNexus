@@ -115,6 +115,10 @@ public struct ActiveNativeGameRunnerView: View {
     @State private var isSkipActive = false
     @State private var textHookEnabled = true
     @State private var showBacklogSheet = false
+    @State private var showSaveSlotsSheet = false
+    @State private var showEmulatorSettingsSheet = false
+    @State private var isEditingLayout = false
+    @EnvironmentObject private var controllerManager: PhysicalControllerManager
 
     public init(
         game: GameEntry,
@@ -151,10 +155,12 @@ public struct ActiveNativeGameRunnerView: View {
             let renderStack = ZStack {
                 GalMetalViewportView(
                     coreHandleProvider: { coordinator.currentHandle() },
+                    aspectMode: gestureConfig.emulatorProfile.aspectRatioMode,
                     onMetalLayerReady: { layerPtr in
                         coordinator.setMetalLayer(layerPtr)
                     }
                 )
+                DisplayFilterOverlay(filter: gestureConfig.emulatorProfile.visualFilterMode)
                 NativePointerSurface(
                     gestureConfig: gestureConfig,
                     onPointer: { type, nx, ny in
@@ -172,11 +178,29 @@ public struct ActiveNativeGameRunnerView: View {
                 renderStack.ignoresSafeArea()
             }
 
-            if gestureConfig.showVirtualPad {
-                VirtualGamepadOverlay(
-                    onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
-                    onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) }
+            if gestureConfig.showVirtualPad || isEditingLayout {
+                AnimeGamepadOverlay(
+                    profile: $gestureConfig.emulatorProfile,
+                    isEditingLayout: $isEditingLayout,
+                    callbacks: makeControlCallbacks()
                 )
+            }
+
+            if gestureConfig.emulatorProfile.showFPSOverlay {
+                VStack {
+                    HStack {
+                        Spacer()
+                        EmulatorPerformanceBadgeView(
+                            fps: coordinator.currentFPS,
+                            speed: gestureConfig.emulatorProfile.emulationSpeed,
+                            availableMemoryMB: memoryManager.availableMemoryMB,
+                            controllerConnected: controllerManager.isConnected
+                        )
+                    }
+                    .padding(.top, 54)
+                    .padding(.trailing, 14)
+                    Spacer()
+                }
             }
 
             FloatingControlBar(
@@ -189,6 +213,8 @@ public struct ActiveNativeGameRunnerView: View {
                 textHookEnabled: textHookEnabled,
                 latestDialogue: coreBridge.latestDialogue,
                 saveButtonTitle: "快存",
+                speedLabel: gestureConfig.emulatorProfile.emulationSpeed.displayLabel,
+                controllerConnected: controllerManager.isConnected,
                 onConfirm: { coordinator.sendAction(GAL_ACTION_CONFIRM) },
                 onCancel: { coordinator.sendAction(GAL_ACTION_CANCEL_MENU) },
                 onToggleAuto: {
@@ -209,6 +235,20 @@ public struct ActiveNativeGameRunnerView: View {
                 },
                 onQuickLoad: {
                     coordinator.quickLoad()
+                },
+                onOpenSaveSlots: {
+                    showSaveSlotsSheet = true
+                },
+                onCycleSpeed: {
+                    cycleSpeed()
+                },
+                onOpenEmulatorSettings: {
+                    showEmulatorSettingsSheet = true
+                },
+                onToggleLayoutEdit: {
+                    gestureConfig.showVirtualPad = true
+                    isEditingLayout.toggle()
+                    isHUDExpanded = false
                 },
                 onScreenshot: {
                     coordinator.captureScreenshot()
@@ -278,13 +318,38 @@ public struct ActiveNativeGameRunnerView: View {
         .statusBarHidden(true)
         .onAppear {
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
+            coordinator.emulationSpeed = gestureConfig.emulatorProfile.emulationSpeed
+            controllerManager.bindSession(
+                profileProvider: { gestureConfig.emulatorProfile },
+                callbacks: makeControlCallbacks()
+            )
         }
         .onChange(of: gestureConfig) { updated in
             library.updateGame(id: game.id) { $0.gestureProfile = updated }
             AppOrientationController.shared.orientationLock = updated.orientationLock
+            coordinator.emulationSpeed = updated.emulatorProfile.emulationSpeed
         }
         .onDisappear {
+            controllerManager.unbindSession()
             coordinator.cleanup()
+        }
+        .sheet(isPresented: $showSaveSlotsSheet) {
+            SaveStateDrawerSheet(
+                slotsProvider: { coordinator.listSaveSlots() },
+                onSaveSlot: { coordinator.saveState(slot: $0) },
+                onLoadSlot: { coordinator.loadState(slot: $0) },
+                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) }
+            )
+        }
+        .sheet(isPresented: $showEmulatorSettingsSheet) {
+            EmulatorSettingsSheet(
+                gestureConfig: $gestureConfig,
+                controllerName: controllerManager.connectedControllerName,
+                onEnterLayoutEdit: {
+                    isEditingLayout = true
+                    isHUDExpanded = false
+                }
+            )
         }
         .sheet(isPresented: $showBacklogSheet) {
             NavigationStack {
@@ -307,6 +372,31 @@ public struct ActiveNativeGameRunnerView: View {
                 }
             }
         }
+    }
+
+    private func makeControlCallbacks() -> EmulatorControlCallbacks {
+        EmulatorControlCallbacks(
+            onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+            onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+            onBindingPress: { binding in
+                coordinator.handleEmulatorBindingPress(binding, onToggleSpeed: {
+                    let next: EmulationSpeedMultiplier = gestureConfig.emulatorProfile.emulationSpeed == .x1 ? .x2 : .x1
+                    gestureConfig.emulatorProfile.emulationSpeed = next
+                    coordinator.emulationSpeed = next
+                    coordinator.showToast("运行速度：\(next.displayLabel)")
+                })
+            },
+            onBindingRelease: { binding in
+                coordinator.handleEmulatorBindingRelease(binding)
+            }
+        )
+    }
+
+    private func cycleSpeed() {
+        let next = gestureConfig.emulatorProfile.emulationSpeed.next()
+        gestureConfig.emulatorProfile.emulationSpeed = next
+        coordinator.emulationSpeed = next
+        coordinator.showToast("运行速度：\(next.displayLabel)")
     }
 
     private func handleGesture(_ event: TouchDispatcherEvent) {

@@ -5,17 +5,20 @@ public struct JITControlCenterView: View {
     @EnvironmentObject private var memoryManager: MemoryBudgetManager
     @EnvironmentObject private var coreBridge: GalCoreBridge
     @EnvironmentObject private var artworkService: AnimeArtworkService
+    @EnvironmentObject private var themeManager: AnimeThemeManager
+    @EnvironmentObject private var controllerManager: PhysicalControllerManager
 
     public init() {}
 
     public var body: some View {
         NavigationStack {
             ZStack {
-                AnimeBackdropView()
+                AnimeBackdropView(preset: themeManager.preset)
 
                 ScrollView {
                     VStack(spacing: 16) {
                         jitStatusCard
+                        controllerAndThemeCard
                         memoryGaugeCard
                         animeArtSettingsCard
                         strategyOverviewCard
@@ -23,7 +26,7 @@ public struct JITControlCenterView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("性能与二次元设定")
+            .navigationTitle("模拟与二次元设定")
         }
     }
 
@@ -86,6 +89,63 @@ public struct JITControlCenterView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(AnimePrimaryButtonStyle(colors: [AnimeColors.starlightViolet, AnimeColors.skyCyan]))
+            }
+        }
+    }
+
+    private var controllerAndThemeCard: some View {
+        AnimeGlassCard(borderColors: themeManager.preset.cardBorderColors) {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("二次元主题与实体手柄", systemImage: "gamecontroller.fill")
+                    .font(AnimeFont.sectionTitle)
+                    .foregroundColor(themeManager.accentPrimary)
+
+                HStack(spacing: 8) {
+                    ForEach(AnimeThemePreset.allCases) { preset in
+                        let selected = themeManager.preset == preset
+                        Button {
+                            themeManager.preset = preset
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: preset.iconName)
+                                    .font(.system(size: 18, weight: .bold))
+                                Text(preset.displayName)
+                                    .font(AnimeFont.badge)
+                            }
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                selected
+                                    ? AnyShapeStyle(LinearGradient(colors: preset.buttonGradient, startPoint: .leading, endPoint: .trailing))
+                                    : AnyShapeStyle(AnimeColors.pillSurface),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(selected ? Color.white.opacity(0.6) : preset.accentPrimary.opacity(0.35), lineWidth: 1.1)
+                            )
+                        }
+                    }
+                }
+
+                Divider()
+
+                HStack {
+                    Text("蓝牙 / MFi 手柄状态")
+                        .font(AnimeFont.body)
+                        .foregroundColor(AnimeColors.textPrimary)
+                    Spacer()
+                    AnimePillBadge(
+                        controllerManager.isConnected ? (controllerManager.connectedControllerName ?? "已连接") : "未连接",
+                        tint: controllerManager.isConnected ? AnimeColors.mintEmerald : AnimeColors.skyCyan,
+                        systemImage: controllerManager.isConnected ? "checkmark.circle.fill" : "dot.radiowaves.left.and.right"
+                    )
+                }
+
+                Text("支持 PS5 DualSense / Xbox / Switch Pro / MFi；游玩时打开快捷栏「手柄」可自由切换 360° 摇杆、十字键、Turbo 连发与拖拽排版。")
+                    .font(AnimeFont.subheadline)
+                    .foregroundColor(AnimeColors.textSecondary)
             }
         }
     }

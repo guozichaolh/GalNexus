@@ -373,6 +373,13 @@
         flushAllLocalStorage();
         return true;
 
+      case "set_speed":
+        var rate = (payload && typeof payload.speed === "number") ? payload.speed : 1.0;
+        if (typeof global.__galnexusSetSpeed === "function") {
+          global.__galnexusSetSpeed(rate);
+        }
+        return true;
+
       default:
         return false;
     }
@@ -673,6 +680,43 @@
       var vo = new global.MutationObserver(enforce);
       vo.observe(global.document.documentElement, { childList: true, subtree: true });
     }
+  }
+
+  /* ---- 7.5. Emulation Speed Multiplier (Media + Timers) ---- */
+  var currentSpeedMultiplier = 1.0;
+  var origSetTimeout = typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : null;
+  var origSetInterval = typeof global.setInterval === "function" ? global.setInterval.bind(global) : null;
+
+  function applyMediaPlaybackRate() {
+    if (!global.document || typeof global.document.querySelectorAll !== "function") return;
+    var els = global.document.querySelectorAll("audio, video");
+    for (var i = 0; i < els.length; i++) {
+      try {
+        els[i].playbackRate = currentSpeedMultiplier;
+      } catch (_) {}
+    }
+  }
+
+  global.__galnexusSetSpeed = function (multiplier) {
+    var clamped = Number(multiplier);
+    if (!isFinite(clamped) || clamped <= 0) clamped = 1.0;
+    clamped = Math.max(0.25, Math.min(4.0, clamped));
+    currentSpeedMultiplier = clamped;
+    applyMediaPlaybackRate();
+    return currentSpeedMultiplier;
+  };
+
+  if (origSetTimeout && origSetInterval) {
+    global.setTimeout = function (fn, delay) {
+      var args = Array.prototype.slice.call(arguments, 2);
+      var ms = typeof delay === "number" && delay > 0 ? Math.max(0, Math.round(delay / currentSpeedMultiplier)) : delay;
+      return origSetTimeout.apply(null, [fn, ms].concat(args));
+    };
+    global.setInterval = function (fn, delay) {
+      var args = Array.prototype.slice.call(arguments, 2);
+      var ms = typeof delay === "number" && delay > 0 ? Math.max(4, Math.round(delay / currentSpeedMultiplier)) : delay;
+      return origSetInterval.apply(null, [fn, ms].concat(args));
+    };
   }
 
   /* ---- Bootstrap ---- */

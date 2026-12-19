@@ -1,6 +1,8 @@
-# GalNexus 引擎兼容性矩阵 (`COMPATIBILITY.md` · v1.0.0 正式交付基线)
+# GalNexus 引擎兼容性矩阵 (`COMPATIBILITY.md` · v1.1.0 二次元美学与全能模拟器版)
 
 > 本文档随每个开发阶段推进持续更新，严格区分**已集成实测**与**规划中**状态。
+>
+> **v1.1.0 新增体验与模拟器功能：** 定制二次元星夜少女 App 图标与离线樱花星空站台横幅、三套二次元界面主题（樱夜星轨 / 蔚蓝学园 / 夕暮物语）；新增 360° 发光模拟摇杆 / 滑指十字键、ABXY/L/R/Start/Select 自定义按键映射与 Turbo 连发、自由拖拽排版、实体蓝牙/MFi 手柄直连（`GameController.framework`）、Slot 0–5 带缩略图多槽位即时存档（原生 + Web 双支持）、变速齿轮（`0.5x–3.0x`）、画面比例切换（等比/铺满/4:3/16:9）、CRT/LCD/护眼暖光画质滤镜及 FPS/内存遥测浮窗。
 >
 > **v1.0.0 生产交付加固项：** 修复 XcodeGen `info:` 覆写导致 `Info.plist` 丢失的关键缺陷（改用 `INFOPLIST_FILE` + `GENERATE_INFOPLIST_FILE: NO` 并加入 `package-ipa.sh` 发版门禁）；将 `WiFiTransferServer` 重构为 64 KiB 全程流式磁盘读写并支持 WebDAV 整文件夹导入与清理；接通系统「用 GalNexus 打开」（`.onOpenURL`）、活跃核心前台 JIT 热通知、原生核心 Slot 0 快存/快读与真实画面 PNG 截图；内置 Apache-2.0 授权 `DroidSansFallbackFull.ttf`（`GalNexusFallbackCJK.ttf`）开箱支持中日文渲染。
 

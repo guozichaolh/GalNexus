@@ -27,6 +27,7 @@ public struct GameDetailConfigSheet: View {
     public let gameID: UUID
 
     @State private var showWasmImporter = false
+    @State private var showEmulatorSettings = false
     @State private var xp3WasmPresent = false
     @State private var xp3RuleMode: XP3RuleModeChoice = .none
     @State private var xp3KeyHex: String = "0x00"
@@ -236,7 +237,14 @@ public struct GameDetailConfigSheet: View {
                         }
 
                         Section {
-                            Toggle("显示虚拟方向键 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad, fallback: game.gestureProfile.showVirtualPad))
+                            Button {
+                                showEmulatorSettings = true
+                            } label: {
+                                Label("打开完整摇杆、按键映射与滤镜控制台", systemImage: "gamecontroller.fill")
+                                    .font(AnimeFont.bodyBold)
+                                    .foregroundColor(AnimeColors.sakuraPink)
+                            }
+                            Toggle("显示虚拟摇杆 / 手柄 (RPG 推荐)", isOn: binding(for: \.gestureProfile.showVirtualPad, fallback: game.gestureProfile.showVirtualPad))
                                 .font(AnimeFont.body)
                             Toggle("适配安全区（避开刘海/灵动岛）", isOn: binding(for: \.gestureProfile.respectSafeArea, fallback: game.gestureProfile.respectSafeArea))
                                 .font(AnimeFont.body)
@@ -303,6 +311,11 @@ public struct GameDetailConfigSheet: View {
                 if case let .success(urls) = res, let picked = urls.first {
                     importXP3Wasm(from: picked)
                 }
+            }
+            .sheet(isPresented: $showEmulatorSettings) {
+                EmulatorSettingsSheet(
+                    gestureConfig: binding(for: \.gestureProfile, fallback: GestureConfig.defaultConfig(for: library.games.first(where: { $0.id == gameID })?.effectiveEngine ?? .unknown))
+                )
             }
             .preferredColorScheme(.dark)
         }

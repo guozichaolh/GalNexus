@@ -88,6 +88,10 @@ private struct ActiveWebGameRunnerView: View {
     @State private var isSkipActive = false
     @State private var textHookEnabled = true
     @State private var showBacklogSheet = false
+    @State private var showSaveSlotsSheet = false
+    @State private var showEmulatorSettingsSheet = false
+    @State private var isEditingLayout = false
+    @EnvironmentObject private var controllerManager: PhysicalControllerManager
 
     init(
         game: GameEntry,
@@ -145,11 +149,25 @@ private struct ActiveWebGameRunnerView: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            let webLayer = WebPlayerRepresentable(
-                coordinator: coordinator,
-                gestureConfig: gestureConfig,
-                textHookEnabled: textHookEnabled
-            )
+            let webContent = ZStack {
+                WebPlayerRepresentable(
+                    coordinator: coordinator,
+                    gestureConfig: gestureConfig,
+                    textHookEnabled: textHookEnabled
+                )
+                DisplayFilterOverlay(filter: gestureConfig.emulatorProfile.visualFilterMode)
+            }
+
+            let webLayer = Group {
+                switch gestureConfig.emulatorProfile.aspectRatioMode {
+                case .fit, .fill:
+                    webContent
+                case .fourByThree:
+                    webContent.aspectRatio(4.0 / 3.0, contentMode: .fit)
+                case .sixteenByNine:
+                    webContent.aspectRatio(16.0 / 9.0, contentMode: .fit)
+                }
+            }
 
             if gestureConfig.respectSafeArea {
                 webLayer
@@ -157,11 +175,29 @@ private struct ActiveWebGameRunnerView: View {
                 webLayer.ignoresSafeArea()
             }
 
-            if gestureConfig.showVirtualPad {
-                VirtualGamepadOverlay(
-                    onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
-                    onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) }
+            if gestureConfig.showVirtualPad || isEditingLayout {
+                AnimeGamepadOverlay(
+                    profile: $gestureConfig.emulatorProfile,
+                    isEditingLayout: $isEditingLayout,
+                    callbacks: makeControlCallbacks()
                 )
+            }
+
+            if gestureConfig.emulatorProfile.showFPSOverlay {
+                VStack {
+                    HStack {
+                        Spacer()
+                        EmulatorPerformanceBadgeView(
+                            fps: 60.0 * gestureConfig.emulatorProfile.emulationSpeed.rawValue,
+                            speed: gestureConfig.emulatorProfile.emulationSpeed,
+                            availableMemoryMB: memoryManager.availableMemoryMB,
+                            controllerConnected: controllerManager.isConnected
+                        )
+                    }
+                    .padding(.top, 54)
+                    .padding(.trailing, 14)
+                    Spacer()
+                }
             }
 
             FloatingControlBar(
@@ -173,6 +209,8 @@ private struct ActiveWebGameRunnerView: View {
                 isSkipActive: isSkipActive,
                 textHookEnabled: textHookEnabled,
                 latestDialogue: coreBridge.latestDialogue,
+                speedLabel: gestureConfig.emulatorProfile.emulationSpeed.displayLabel,
+                controllerConnected: controllerManager.isConnected,
                 onConfirm: { coordinator.dispatchAction("confirm") },
                 onCancel: { coordinator.dispatchAction("cancel") },
                 onToggleAuto: {
@@ -189,6 +227,19 @@ private struct ActiveWebGameRunnerView: View {
                     coordinator.showToast("已发送强制跳过视频指令")
                 },
                 onFlushSaves: { coordinator.flushStorage() },
+                onOpenSaveSlots: { showSaveSlotsSheet = true },
+                onCycleSpeed: {
+                    let next = gestureConfig.emulatorProfile.emulationSpeed.next()
+                    gestureConfig.emulatorProfile.emulationSpeed = next
+                    coordinator.setEmulationSpeed(next)
+                    coordinator.showToast("运行速度：\(next.displayLabel)")
+                },
+                onOpenEmulatorSettings: { showEmulatorSettingsSheet = true },
+                onToggleLayoutEdit: {
+                    gestureConfig.showVirtualPad = true
+                    isEditingLayout.toggle()
+                    isHUDExpanded = false
+                },
                 onScreenshot: { coordinator.captureScreenshot() },
                 onToggleTextHook: {
                     textHookEnabled.toggle()
@@ -251,14 +302,40 @@ private struct ActiveWebGameRunnerView: View {
             memoryManager.acquireArena(.tier1NativeOrWeb)
             jitManager.refreshStatus(reason: .preGameLaunch)
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
+            coordinator.setEmulationSpeed(gestureConfig.emulatorProfile.emulationSpeed)
+            controllerManager.bindSession(
+                profileProvider: { gestureConfig.emulatorProfile },
+                callbacks: makeControlCallbacks()
+            )
         }
         .onChange(of: gestureConfig) { updated in
             library.updateGame(id: game.id) { $0.gestureProfile = updated }
             AppOrientationController.shared.orientationLock = updated.orientationLock
+            coordinator.setEmulationSpeed(updated.emulatorProfile.emulationSpeed)
         }
         .onDisappear {
+            controllerManager.unbindSession()
             coordinator.cleanup()
             memoryManager.releaseActiveArena()
+        }
+        .sheet(isPresented: $showSaveSlotsSheet) {
+            SaveStateDrawerSheet(
+                title: "Web 存档槽位 (Slot 0–5)",
+                slotsProvider: { coordinator.listSaveSlots() },
+                onSaveSlot: { coordinator.saveState(slot: $0) },
+                onLoadSlot: { coordinator.loadState(slot: $0) },
+                onDeleteSlot: { coordinator.deleteSaveSlot(slot: $0) }
+            )
+        }
+        .sheet(isPresented: $showEmulatorSettingsSheet) {
+            EmulatorSettingsSheet(
+                gestureConfig: $gestureConfig,
+                controllerName: controllerManager.connectedControllerName,
+                onEnterLayoutEdit: {
+                    isEditingLayout = true
+                    isHUDExpanded = false
+                }
+            )
         }
         .sheet(isPresented: $showBacklogSheet) {
             NavigationStack {
@@ -281,6 +358,24 @@ private struct ActiveWebGameRunnerView: View {
                 }
             }
         }
+    }
+
+    private func makeControlCallbacks() -> EmulatorControlCallbacks {
+        EmulatorControlCallbacks(
+            onKeyDown: { coordinator.sendVirtualKey(isDown: true, spec: $0) },
+            onKeyUp: { coordinator.sendVirtualKey(isDown: false, spec: $0) },
+            onBindingPress: { binding in
+                coordinator.handleEmulatorBindingPress(binding, onToggleSpeed: {
+                    let next: EmulationSpeedMultiplier = gestureConfig.emulatorProfile.emulationSpeed == .x1 ? .x2 : .x1
+                    gestureConfig.emulatorProfile.emulationSpeed = next
+                    coordinator.setEmulationSpeed(next)
+                    coordinator.showToast("运行速度：\(next.displayLabel)")
+                })
+            },
+            onBindingRelease: { binding in
+                coordinator.handleEmulatorBindingRelease(binding)
+            }
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import UIKit
 
 public struct MainTabView: View {
     @ObservedObject public var container: AppContainer
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     @State private var selectedTab: Int = 0
 
     public init(container: AppContainer) {
@@ -19,19 +20,19 @@ public struct MainTabView: View {
         TabView(selection: $selectedTab) {
             LibraryView(selectedTab: $selectedTab)
                 .tabItem {
-                    Label("游戏库", systemImage: "books.vertical.fill")
+                    Label("游戏书架", systemImage: "books.vertical.fill")
                 }
                 .tag(0)
 
             ImportHubView(onImportedGoToLibrary: { selectedTab = 0 })
                 .tabItem {
-                    Label("导入", systemImage: "square.and.arrow.down.fill")
+                    Label("传包导入", systemImage: "square.and.arrow.down.fill")
                 }
                 .tag(1)
 
             JITControlCenterView()
                 .tabItem {
-                    Label("性能与美化", systemImage: "sparkles.rectangle.stack.fill")
+                    Label("模拟与性能", systemImage: "gamecontroller.fill")
                 }
                 .tag(2)
 
@@ -41,7 +42,7 @@ public struct MainTabView: View {
                 }
                 .tag(3)
         }
-        .tint(AnimeColors.sakuraPink)
+        .tint(themeManager.accentPrimary)
         .preferredColorScheme(.dark)
         .onChange(of: container.pendingIncomingURL) { url in
             guard let url else { return }

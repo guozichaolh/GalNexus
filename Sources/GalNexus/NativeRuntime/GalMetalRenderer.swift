@@ -166,6 +166,7 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
     private var currentTexHeight: Int = 0
     private var currentTexFormat: MTLPixelFormat = .bgra8Unorm
     public var alphaLayout: GalAlphaVideoLayout = .normal
+    public var aspectMode: DisplayAspectMode = .fit
 
     public init?(device: MTLDevice, handleProvider: @escaping () -> OpaquePointer?) {
         guard let queue = device.makeCommandQueue(),
@@ -219,9 +220,22 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
             let effTexH = Float(alphaLayout == .topBottom ? tex.height / 2 : tex.height)
 
             let viewAspect = drawW / drawH
-            let contentAspect = effTexW / max(1.0, effTexH)
+            let nativeAspect = effTexW / max(1.0, effTexH)
+            let contentAspect: Float
+            switch aspectMode {
+            case .fit: contentAspect = nativeAspect
+            case .fill: contentAspect = viewAspect
+            case .fourByThree: contentAspect = 4.0 / 3.0
+            case .sixteenByNine: contentAspect = 16.0 / 9.0
+            }
             var scale = SIMD2<Float>(1.0, 1.0)
-            if contentAspect > viewAspect {
+            if aspectMode == .fill {
+                if nativeAspect > viewAspect {
+                    scale.x = nativeAspect / viewAspect
+                } else {
+                    scale.y = viewAspect / nativeAspect
+                }
+            } else if contentAspect > viewAspect {
                 scale.y = viewAspect / contentAspect
             } else {
                 scale.x = contentAspect / viewAspect
@@ -293,13 +307,16 @@ public final class GalMetalViewportCoordinator: NSObject, MTKViewDelegate {
 
 public struct GalMetalViewportView: UIViewRepresentable {
     public let coreHandleProvider: () -> OpaquePointer?
+    public let aspectMode: DisplayAspectMode
     public let onMetalLayerReady: (UnsafeMutableRawPointer?) -> Void
 
     public init(
         coreHandleProvider: @escaping () -> OpaquePointer?,
+        aspectMode: DisplayAspectMode = .fit,
         onMetalLayerReady: @escaping (UnsafeMutableRawPointer?) -> Void = { _ in }
     ) {
         self.coreHandleProvider = coreHandleProvider
+        self.aspectMode = aspectMode
         self.onMetalLayerReady = onMetalLayerReady
     }
 
@@ -318,6 +335,7 @@ public struct GalMetalViewportView: UIViewRepresentable {
 
         if let device = MTLCreateSystemDefaultDevice(),
            let coord = GalMetalViewportCoordinator(device: device, handleProvider: coreHandleProvider) {
+            coord.aspectMode = aspectMode
             mtkView.device = device
             mtkView.delegate = coord
             context.coordinator.renderer = coord
@@ -332,7 +350,7 @@ public struct GalMetalViewportView: UIViewRepresentable {
 
     public func updateUIView(_ uiView: MTKView, context: Context) {
         _ = uiView
-        _ = context
+        context.coordinator.renderer?.aspectMode = aspectMode
     }
 
     public final class Holder {

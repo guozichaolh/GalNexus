@@ -110,14 +110,39 @@ public struct VirtualKeySpec: Hashable {
     public let key: String
     public let code: String
     public let keyCode: Int
+    public let sdlKeyCode: UInt32
 
-    public static let up = VirtualKeySpec(label: "▲", key: "ArrowUp", code: "ArrowUp", keyCode: 38)
-    public static let down = VirtualKeySpec(label: "▼", key: "ArrowDown", code: "ArrowDown", keyCode: 40)
-    public static let left = VirtualKeySpec(label: "◀", key: "ArrowLeft", code: "ArrowLeft", keyCode: 37)
-    public static let right = VirtualKeySpec(label: "▶", key: "ArrowRight", code: "ArrowRight", keyCode: 39)
-    public static let confirm = VirtualKeySpec(label: "确定", key: "Enter", code: "Enter", keyCode: 13)
-    public static let cancel = VirtualKeySpec(label: "菜单", key: "Escape", code: "Escape", keyCode: 27)
-    public static let shift = VirtualKeySpec(label: "奔跑", key: "Shift", code: "ShiftLeft", keyCode: 16)
+    public init(label: String, key: String, code: String, keyCode: Int, sdlKeyCode: UInt32? = nil) {
+        self.label = label
+        self.key = key
+        self.code = code
+        self.keyCode = keyCode
+        if let sdlKeyCode {
+            self.sdlKeyCode = sdlKeyCode
+        } else {
+            switch keyCode {
+            case 37: self.sdlKeyCode = 0x40000050
+            case 38: self.sdlKeyCode = 0x40000052
+            case 39: self.sdlKeyCode = 0x4000004F
+            case 40: self.sdlKeyCode = 0x40000051
+            case 13: self.sdlKeyCode = 13
+            case 27: self.sdlKeyCode = 27
+            case 16: self.sdlKeyCode = 0x400000E1
+            case 17: self.sdlKeyCode = 0x400000E0
+            case 33: self.sdlKeyCode = 0x4000004B
+            case 34: self.sdlKeyCode = 0x4000004E
+            default: self.sdlKeyCode = UInt32(max(0, keyCode))
+            }
+        }
+    }
+
+    public static let up = VirtualKeySpec(label: "▲", key: "ArrowUp", code: "ArrowUp", keyCode: 38, sdlKeyCode: 0x40000052)
+    public static let down = VirtualKeySpec(label: "▼", key: "ArrowDown", code: "ArrowDown", keyCode: 40, sdlKeyCode: 0x40000051)
+    public static let left = VirtualKeySpec(label: "◀", key: "ArrowLeft", code: "ArrowLeft", keyCode: 37, sdlKeyCode: 0x40000050)
+    public static let right = VirtualKeySpec(label: "▶", key: "ArrowRight", code: "ArrowRight", keyCode: 39, sdlKeyCode: 0x4000004F)
+    public static let confirm = VirtualKeySpec(label: "确定", key: "Enter", code: "Enter", keyCode: 13, sdlKeyCode: 13)
+    public static let cancel = VirtualKeySpec(label: "菜单", key: "Escape", code: "Escape", keyCode: 27, sdlKeyCode: 27)
+    public static let shift = VirtualKeySpec(label: "奔跑", key: "Shift", code: "ShiftLeft", keyCode: 16, sdlKeyCode: 0x400000E1)
 }
 
 public struct VirtualGamepadOverlay: View {

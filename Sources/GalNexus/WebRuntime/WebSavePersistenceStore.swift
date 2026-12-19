@@ -164,6 +164,81 @@ public final class WebSavePersistenceStore: @unchecked Sendable {
         }
     }
 
+    public func slotFileURL(for slot: Int) -> URL {
+        storageDirectory.appendingPathComponent("slot_\(slot).json")
+    }
+
+    public func slotThumbnailURL(for slot: Int) -> URL {
+        storageDirectory.appendingPathComponent("slot_\(slot).png")
+    }
+
+    @discardableResult
+    public func saveSlotSnapshot(slot: Int) -> Bool {
+        queue.sync {
+            try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+            let payload: [String: Any] = [
+                "localStorage": localStorageItems,
+                "indexedDB": indexedDBStores
+            ]
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: []) else {
+                return false
+            }
+            do {
+                try data.write(to: slotFileURL(for: slot), options: .atomic)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    @discardableResult
+    public func loadSlotSnapshot(slot: Int) -> Bool {
+        queue.sync {
+            let url = slotFileURL(for: slot)
+            guard let data = try? Data(contentsOf: url),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return false
+            }
+            if let ls = obj["localStorage"] as? [String: String] {
+                localStorageItems = ls
+            } else if let lsAny = obj["localStorage"] as? [String: Any] {
+                var clean: [String: String] = [:]
+                for (k, v) in lsAny { clean[k] = String(describing: v) }
+                localStorageItems = clean
+            } else {
+                localStorageItems = [:]
+            }
+            if let idb = obj["indexedDB"] as? [String: [String: [String: Any]]] {
+                indexedDBStores = idb
+            } else {
+                indexedDBStores = [:]
+            }
+            persistLocalStorageLocked()
+            persistIndexedDBLocked()
+            return true
+        }
+    }
+
+    public func deleteSlotSnapshot(slot: Int) {
+        queue.sync {
+            try? FileManager.default.removeItem(at: slotFileURL(for: slot))
+            try? FileManager.default.removeItem(at: slotThumbnailURL(for: slot))
+        }
+    }
+
+    public func slotMetadata(slot: Int) -> (exists: Bool, updatedAt: Date?, sizeBytes: Int64) {
+        let url = slotFileURL(for: slot)
+        guard FileManager.default.fileExists(atPath: url.path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return (false, nil, 0)
+        }
+        let date = attrs[.modificationDate] as? Date
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        return (true, date, size)
+    }
+
     private func loadFromDisk() {
         if let lsData = try? Data(contentsOf: localStorageFileURL),
            let decoded = try? JSONDecoder().decode([String: String].self, from: lsData) {

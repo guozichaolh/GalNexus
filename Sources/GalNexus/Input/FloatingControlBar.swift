@@ -19,6 +19,12 @@ public struct FloatingControlBar: View {
     public let saveButtonTitle: String
     public let onFlushSaves: () -> Void
     public let onQuickLoad: (() -> Void)?
+    public let onOpenSaveSlots: (() -> Void)?
+    public let speedLabel: String?
+    public let onCycleSpeed: (() -> Void)?
+    public let onOpenEmulatorSettings: (() -> Void)?
+    public let onToggleLayoutEdit: (() -> Void)?
+    public let controllerConnected: Bool
     public let onScreenshot: () -> Void
     public let onToggleTextHook: () -> Void
     public let onExitGame: () -> Void
@@ -33,6 +39,8 @@ public struct FloatingControlBar: View {
         textHookEnabled: Bool,
         latestDialogue: DialogueHookEvent?,
         saveButtonTitle: String = "存档同步",
+        speedLabel: String? = nil,
+        controllerConnected: Bool = false,
         onConfirm: @escaping () -> Void,
         onCancel: @escaping () -> Void,
         onToggleAuto: @escaping () -> Void,
@@ -41,6 +49,10 @@ public struct FloatingControlBar: View {
         onForceSkipVideo: @escaping () -> Void,
         onFlushSaves: @escaping () -> Void,
         onQuickLoad: (() -> Void)? = nil,
+        onOpenSaveSlots: (() -> Void)? = nil,
+        onCycleSpeed: (() -> Void)? = nil,
+        onOpenEmulatorSettings: (() -> Void)? = nil,
+        onToggleLayoutEdit: (() -> Void)? = nil,
         onScreenshot: @escaping () -> Void,
         onToggleTextHook: @escaping () -> Void,
         onExitGame: @escaping () -> Void
@@ -54,6 +66,8 @@ public struct FloatingControlBar: View {
         self.textHookEnabled = textHookEnabled
         self.latestDialogue = latestDialogue
         self.saveButtonTitle = saveButtonTitle
+        self.speedLabel = speedLabel
+        self.controllerConnected = controllerConnected
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         self.onToggleAuto = onToggleAuto
@@ -62,6 +76,10 @@ public struct FloatingControlBar: View {
         self.onForceSkipVideo = onForceSkipVideo
         self.onFlushSaves = onFlushSaves
         self.onQuickLoad = onQuickLoad
+        self.onOpenSaveSlots = onOpenSaveSlots
+        self.onCycleSpeed = onCycleSpeed
+        self.onOpenEmulatorSettings = onOpenEmulatorSettings
+        self.onToggleLayoutEdit = onToggleLayoutEdit
         self.onScreenshot = onScreenshot
         self.onToggleTextHook = onToggleTextHook
         self.onExitGame = onExitGame
@@ -95,6 +113,14 @@ public struct FloatingControlBar: View {
                     .background((jitEnabled ? AnimeColors.mintEmerald : AnimeColors.skyCyan).opacity(0.8), in: Capsule())
                     .foregroundColor(.white)
 
+                if controllerConnected {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(8)
+                        .background(AnimeColors.sakuraPink.opacity(0.8), in: Circle())
+                }
+
                 Spacer()
 
                 Button(action: onExitGame) {
@@ -112,6 +138,18 @@ public struct FloatingControlBar: View {
                         hudButton(saveButtonTitle, icon: "square.and.arrow.down", active: false, action: onFlushSaves)
                         if let onQuickLoad {
                             hudButton("快读", icon: "square.and.arrow.up", active: false, action: onQuickLoad)
+                        }
+                        if let onOpenSaveSlots {
+                            hudButton("存档槽", icon: "rectangle.stack.fill", active: false, action: onOpenSaveSlots)
+                        }
+                        if let onCycleSpeed, let speedLabel {
+                            hudButton(speedLabel, icon: "gauge.with.needle.fill", active: speedLabel != "1.0x", action: onCycleSpeed)
+                        }
+                        if let onOpenEmulatorSettings {
+                            hudButton("手柄映射", icon: "gamecontroller.fill", active: false, action: onOpenEmulatorSettings)
+                        }
+                        if let onToggleLayoutEdit {
+                            hudButton("排版", icon: "hand.draw.fill", active: false, action: onToggleLayoutEdit)
                         }
                         hudButton("自动", icon: "play.circle", active: isAutoActive, action: onToggleAuto)
                         hudButton("快进", icon: "forward.fill", active: isSkipActive, action: onToggleSkip)

@@ -5,6 +5,8 @@ public struct LibraryView: View {
     @EnvironmentObject private var jitManager: GalJITManager
     @EnvironmentObject private var coreBridge: GalCoreBridge
     @EnvironmentObject private var artworkService: AnimeArtworkService
+    @EnvironmentObject private var themeManager: AnimeThemeManager
+    @EnvironmentObject private var controllerManager: PhysicalControllerManager
     @Binding public var selectedTab: Int
 
     @State private var searchText: String = ""
@@ -38,7 +40,7 @@ public struct LibraryView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                AnimeBackdropView()
+                AnimeBackdropView(preset: themeManager.preset)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -154,6 +156,10 @@ public struct LibraryView: View {
                     Image(uiImage: heroImg)
                         .resizable()
                         .scaledToFill()
+                } else {
+                    Image("AnimeHeroBanner")
+                        .resizable()
+                        .scaledToFill()
                 }
             }
             .frame(height: 196)
@@ -193,8 +199,11 @@ public struct LibraryView: View {
                 }
 
                 HStack(spacing: 8) {
-                    AnimePillBadge("在库 \(library.games.count) 作", tint: AnimeColors.sakuraPink, systemImage: "gamecontroller.fill")
-                    AnimePillBadge("\(coreBridge.registeredCores.count) 原生核 + Web 全就绪", tint: AnimeColors.starlightViolet)
+                    AnimePillBadge("在库 \(library.games.count) 作", tint: themeManager.accentPrimary, systemImage: "sparkles")
+                    AnimePillBadge("\(coreBridge.registeredCores.count) 原生核 + Web", tint: themeManager.accentSecondary)
+                    if controllerManager.isConnected {
+                        AnimePillBadge("手柄已连", tint: AnimeColors.mintEmerald, systemImage: "gamecontroller.fill")
+                    }
                 }
 
                 if artworkService.isEnabled, let artist = artworkService.heroArtwork?.artistName, !artist.isEmpty {

@@ -1,0 +1,168 @@
+import SwiftUI
+import UIKit
+
+public struct SaveStateSlotInfo: Identifiable {
+    public let id: Int
+    public var slot: Int { id }
+    public let exists: Bool
+    public let updatedAt: Date?
+    public let fileSizeBytes: Int64
+    public let thumbnail: UIImage?
+
+    public init(
+        slot: Int,
+        exists: Bool,
+        updatedAt: Date? = nil,
+        fileSizeBytes: Int64 = 0,
+        thumbnail: UIImage? = nil
+    ) {
+        self.id = slot
+        self.exists = exists
+        self.updatedAt = updatedAt
+        self.fileSizeBytes = fileSizeBytes
+        self.thumbnail = thumbnail
+    }
+}
+
+public struct SaveStateDrawerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    public let title: String
+    public let slotsProvider: () -> [SaveStateSlotInfo]
+    public let onSaveSlot: (Int) -> Void
+    public let onLoadSlot: (Int) -> Void
+    public let onDeleteSlot: (Int) -> Void
+
+    @State private var slots: [SaveStateSlotInfo] = []
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 155, maximum: 240), spacing: 14)
+    ]
+
+    public init(
+        title: String = "即时存档槽位 (Slot 0–5)",
+        slotsProvider: @escaping () -> [SaveStateSlotInfo],
+        onSaveSlot: @escaping (Int) -> Void,
+        onLoadSlot: @escaping (Int) -> Void,
+        onDeleteSlot: @escaping (Int) -> Void
+    ) {
+        self.title = title
+        self.slotsProvider = slotsProvider
+        self.onSaveSlot = onSaveSlot
+        self.onLoadSlot = onLoadSlot
+        self.onDeleteSlot = onDeleteSlot
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ZStack {
+                AnimeBackdropView()
+
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(slots) { item in
+                            AnimeGlassCard(padding: 12) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ZStack(alignment: .topLeading) {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color.black.opacity(0.45))
+                                            .frame(height: 98)
+                                        if let img = item.thumbnail {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(height: 98)
+                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        } else {
+                                            VStack(spacing: 6) {
+                                                Image(systemName: item.exists ? "externaldrive.fill.badge.checkmark" : "plus.rectangle.on.rectangle")
+                                                    .font(.system(size: 26, weight: .semibold))
+                                                    .foregroundColor(item.exists ? AnimeColors.mintEmerald : AnimeColors.textSecondary.opacity(0.7))
+                                                Text(item.exists ? "已保存" : "空槽位")
+                                                    .font(AnimeFont.badge)
+                                                    .foregroundColor(AnimeColors.textSecondary)
+                                            }
+                                            .frame(maxWidth: .infinity, minHeight: 98)
+                                        }
+                                        AnimePillBadge("Slot \(item.slot)", tint: item.exists ? AnimeColors.sakuraPink : AnimeColors.starlightViolet)
+                                            .padding(6)
+                                    }
+
+                                    if let date = item.updatedAt {
+                                        Text(Self.dateFormatter.string(from: date))
+                                            .font(AnimeFont.badge)
+                                            .foregroundColor(AnimeColors.textSecondary)
+                                            .lineLimit(1)
+                                    } else {
+                                        Text("点击保存当前进度")
+                                            .font(AnimeFont.badge)
+                                            .foregroundColor(AnimeColors.textSecondary.opacity(0.7))
+                                            .lineLimit(1)
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        Button("保存") {
+                                            onSaveSlot(item.slot)
+                                            refreshSlots()
+                                        }
+                                        .font(AnimeFont.badge)
+                                        .foregroundColor(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(AnimeColors.sakuraPink.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+
+                                        if item.exists {
+                                            Button("读取") {
+                                                onLoadSlot(item.slot)
+                                                dismiss()
+                                            }
+                                            .font(AnimeFont.badge)
+                                            .foregroundColor(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8)
+                                            .background(AnimeColors.skyCyan.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                    }
+
+                                    if item.exists {
+                                        Button(role: .destructive) {
+                                            onDeleteSlot(item.slot)
+                                            refreshSlots()
+                                        } label: {
+                                            Label("删除此槽位", systemImage: "trash")
+                                                .font(AnimeFont.badge)
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .tint(AnimeColors.amberStar)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                        .font(AnimeFont.bodyBold)
+                }
+            }
+            .onAppear {
+                refreshSlots()
+            }
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private func refreshSlots() {
+        slots = slotsProvider()
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MM-dd HH:mm:ss"
+        return df
+    }()
+}

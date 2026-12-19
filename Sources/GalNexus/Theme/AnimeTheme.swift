@@ -18,6 +18,107 @@ public enum AnimeColors {
     public static let pillSurface = Color(red: 0.18, green: 0.14, blue: 0.31).opacity(0.92)
 }
 
+public enum AnimeThemePreset: String, CaseIterable, Codable, Identifiable {
+    case sakuraNight
+    case cyberSky
+    case sunsetShrine
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .sakuraNight: return "樱夜星轨"
+        case .cyberSky: return "蔚蓝学园"
+        case .sunsetShrine: return "夕暮物语"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .sakuraNight: return "sparkles"
+        case .cyberSky: return "cloud.moon.fill"
+        case .sunsetShrine: return "sun.horizon.fill"
+        }
+    }
+
+    public var accentPrimary: Color {
+        switch self {
+        case .sakuraNight: return AnimeColors.sakuraPink
+        case .cyberSky: return Color(red: 0.28, green: 0.80, blue: 1.00)
+        case .sunsetShrine: return Color(red: 1.00, green: 0.54, blue: 0.36)
+        }
+    }
+
+    public var accentSecondary: Color {
+        switch self {
+        case .sakuraNight: return AnimeColors.starlightViolet
+        case .cyberSky: return Color(red: 0.44, green: 0.56, blue: 1.00)
+        case .sunsetShrine: return Color(red: 0.96, green: 0.34, blue: 0.58)
+        }
+    }
+
+    public var accentTertiary: Color {
+        switch self {
+        case .sakuraNight: return AnimeColors.skyCyan
+        case .cyberSky: return AnimeColors.mintEmerald
+        case .sunsetShrine: return AnimeColors.amberStar
+        }
+    }
+
+    public var canvasColors: [Color] {
+        switch self {
+        case .sakuraNight:
+            return [AnimeColors.canvasTop, AnimeColors.canvasMid, AnimeColors.canvasBottom]
+        case .cyberSky:
+            return [
+                Color(red: 0.03, green: 0.06, blue: 0.14),
+                Color(red: 0.05, green: 0.11, blue: 0.22),
+                Color(red: 0.07, green: 0.15, blue: 0.28)
+            ]
+        case .sunsetShrine:
+            return [
+                Color(red: 0.11, green: 0.04, blue: 0.10),
+                Color(red: 0.18, green: 0.07, blue: 0.14),
+                Color(red: 0.22, green: 0.10, blue: 0.13)
+            ]
+        }
+    }
+
+    public var cardBorderColors: [Color] {
+        [accentPrimary.opacity(0.55), accentSecondary.opacity(0.38), accentTertiary.opacity(0.24)]
+    }
+
+    public var buttonGradient: [Color] {
+        [accentPrimary, accentSecondary]
+    }
+}
+
+@MainActor
+public final class AnimeThemeManager: ObservableObject {
+    @Published public var preset: AnimeThemePreset {
+        didSet {
+            defaults.set(preset.rawValue, forKey: Self.storageKey)
+        }
+    }
+
+    private let defaults: UserDefaults
+    private static let storageKey = "galnexus.anime.theme_preset"
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let raw = defaults.string(forKey: Self.storageKey),
+           let parsed = AnimeThemePreset(rawValue: raw) {
+            self.preset = parsed
+        } else {
+            self.preset = .sakuraNight
+        }
+    }
+
+    public var accentPrimary: Color { preset.accentPrimary }
+    public var accentSecondary: Color { preset.accentSecondary }
+    public var accentTertiary: Color { preset.accentTertiary }
+}
+
 /*
  * Strict anti-tiny-text typography system: minimum font size across all UI elements is 14pt rounded.
  */
@@ -34,27 +135,87 @@ public enum AnimeFont {
 }
 
 public struct AnimeBackdropView: View {
-    public init() {}
+    public var presetOverride: AnimeThemePreset?
+
+    public init(preset: AnimeThemePreset? = nil) {
+        self.presetOverride = preset
+    }
 
     public var body: some View {
+        let active = presetOverride ?? .sakuraNight
         ZStack {
             LinearGradient(
-                colors: [AnimeColors.canvasTop, AnimeColors.canvasMid, AnimeColors.canvasBottom],
+                colors: active.canvasColors,
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             RadialGradient(
-                colors: [AnimeColors.sakuraPink.opacity(0.18), .clear],
+                colors: [active.accentPrimary.opacity(0.22), .clear],
                 center: .topTrailing,
                 startRadius: 20,
                 endRadius: 380
             )
             RadialGradient(
-                colors: [AnimeColors.starlightViolet.opacity(0.20), .clear],
+                colors: [active.accentSecondary.opacity(0.22), .clear],
                 center: .bottomLeading,
                 startRadius: 20,
                 endRadius: 420
             )
+            RadialGradient(
+                colors: [active.accentTertiary.opacity(0.12), .clear],
+                center: .center,
+                startRadius: 40,
+                endRadius: 320
+            )
+
+            // Lightweight vector starlight sparkles & drifting sakura petals (zero texture RAM)
+            Canvas { context, size in
+                let sparkles: [(CGFloat, CGFloat, CGFloat, Double)] = [
+                    (0.12, 0.14, 7, 0.42), (0.28, 0.08, 4.5, 0.30), (0.76, 0.12, 8.5, 0.46),
+                    (0.88, 0.24, 5, 0.34), (0.18, 0.38, 4, 0.25), (0.82, 0.48, 6.5, 0.36),
+                    (0.09, 0.68, 6, 0.32), (0.36, 0.78, 4.5, 0.26), (0.68, 0.72, 7.5, 0.38),
+                    (0.91, 0.84, 5.5, 0.35), (0.52, 0.22, 4, 0.28), (0.44, 0.56, 3.5, 0.22)
+                ]
+                for (rx, ry, radius, alpha) in sparkles {
+                    let cx = size.width * rx
+                    let cy = size.height * ry
+                    var star = Path()
+                    star.move(to: CGPoint(x: cx, y: cy - radius))
+                    star.addQuadCurve(to: CGPoint(x: cx + radius, y: cy), control: CGPoint(x: cx + radius * 0.22, y: cy - radius * 0.22))
+                    star.addQuadCurve(to: CGPoint(x: cx, y: cy + radius), control: CGPoint(x: cx + radius * 0.22, y: cy + radius * 0.22))
+                    star.addQuadCurve(to: CGPoint(x: cx - radius, y: cy), control: CGPoint(x: cx - radius * 0.22, y: cy + radius * 0.22))
+                    star.addQuadCurve(to: CGPoint(x: cx, y: cy - radius), control: CGPoint(x: cx - radius * 0.22, y: cy - radius * 0.22))
+                    context.fill(star, with: .color(Color.white.opacity(alpha)))
+                }
+
+                let petals: [(CGFloat, CGFloat, CGFloat, CGFloat, Double)] = [
+                    (0.16, 0.24, 14, -0.45, 0.16),
+                    (0.62, 0.16, 11, 0.62, 0.14),
+                    (0.84, 0.36, 16, 0.32, 0.18),
+                    (0.24, 0.62, 12, -0.68, 0.13),
+                    (0.74, 0.66, 15, 0.42, 0.15),
+                    (0.48, 0.86, 13, -0.25, 0.14)
+                ]
+                for (rx, ry, len, angle, alpha) in petals {
+                    var layer = context
+                    layer.translateBy(x: size.width * rx, y: size.height * ry)
+                    layer.rotate(by: Angle(radians: Double(angle)))
+                    var petal = Path()
+                    petal.move(to: CGPoint(x: 0, y: -len * 0.5))
+                    petal.addCurve(
+                        to: CGPoint(x: 0, y: len * 0.5),
+                        control1: CGPoint(x: len * 0.58, y: -len * 0.25),
+                        control2: CGPoint(x: len * 0.42, y: len * 0.35)
+                    )
+                    petal.addCurve(
+                        to: CGPoint(x: 0, y: -len * 0.5),
+                        control1: CGPoint(x: -len * 0.42, y: len * 0.35),
+                        control2: CGPoint(x: -len * 0.58, y: -len * 0.25)
+                    )
+                    layer.fill(petal, with: .color(active.accentPrimary.opacity(alpha)))
+                }
+            }
+            .allowsHitTesting(false)
         }
         .ignoresSafeArea()
     }
@@ -62,34 +223,42 @@ public struct AnimeBackdropView: View {
 
 public struct AnimeGlassCard<Content: View>: View {
     private let paddingValue: CGFloat
+    private let borderColors: [Color]?
     private let content: Content
 
-    public init(padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+    public init(padding: CGFloat = 16, borderColors: [Color]? = nil, @ViewBuilder content: () -> Content) {
         self.paddingValue = padding
+        self.borderColors = borderColors
         self.content = content()
     }
 
     public var body: some View {
+        let rim = borderColors ?? [
+            AnimeColors.sakuraPink.opacity(0.50),
+            AnimeColors.starlightViolet.opacity(0.35),
+            AnimeColors.skyCyan.opacity(0.24)
+        ]
         content
             .padding(paddingValue)
             .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(AnimeColors.cardSurface)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.09), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        AnimeColors.sakuraPink.opacity(0.45),
-                                        AnimeColors.starlightViolet.opacity(0.32),
-                                        AnimeColors.skyCyan.opacity(0.22)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.2
+                                LinearGradient(colors: rim, startPoint: .topLeading, endPoint: .bottomTrailing),
+                                lineWidth: 1.3
                             )
                     )
+                    .shadow(color: AnimeColors.starlightViolet.opacity(0.16), radius: 10, x: 0, y: 4)
             )
     }
 }
@@ -118,9 +287,9 @@ public struct AnimePillBadge: View {
         .foregroundColor(AnimeColors.textPrimary)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(tint.opacity(0.28), in: Capsule())
+        .background(tint.opacity(0.30), in: Capsule())
         .overlay(
-            Capsule().strokeBorder(tint.opacity(0.65), lineWidth: 1)
+            Capsule().strokeBorder(tint.opacity(0.72), lineWidth: 1.1)
         )
     }
 }
@@ -140,10 +309,16 @@ public struct AnimePrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 12)
             .background(
                 LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 15, style: .continuous)
             )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.9 : 1.0)
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+            )
+            .shadow(color: (colors.first ?? AnimeColors.sakuraPink).opacity(configuration.isPressed ? 0.2 : 0.42), radius: 8, x: 0, y: 3)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
@@ -173,27 +348,43 @@ public struct AnimeCoverArtworkView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                VStack(spacing: 6) {
-                    Image(systemName: "sparkles.tv.fill")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundColor(.white.opacity(0.88))
-                    Text(game.effectiveEngine.shortBadge)
-                        .font(AnimeFont.cardTitle)
-                        .foregroundColor(.white)
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(width: 96, height: 96)
+                        .offset(x: 48, y: -34)
+                    VStack(spacing: 6) {
+                        Image(systemName: iconForEngine(game.effectiveEngine))
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundColor(.white.opacity(0.92))
+                        Text(game.effectiveEngine.shortBadge)
+                            .font(AnimeFont.cardTitle)
+                            .foregroundColor(.white)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             LinearGradient(
-                colors: [.clear, Color.black.opacity(0.65)],
+                colors: [.clear, Color.black.opacity(0.68)],
                 startPoint: .center,
                 endPoint: .bottom
             )
 
-            AnimePillBadge(
-                game.effectiveEngine.shortBadge,
-                tint: game.effectiveEngine.isPlayableInCurrentBuild ? AnimeColors.mintEmerald : AnimeColors.amberStar
-            )
+            HStack(spacing: 6) {
+                AnimePillBadge(
+                    game.effectiveEngine.shortBadge,
+                    tint: game.effectiveEngine.isPlayableInCurrentBuild ? AnimeColors.mintEmerald : AnimeColors.amberStar
+                )
+                Spacer()
+                if game.gestureProfile.showVirtualPad {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(6)
+                        .background(AnimeColors.sakuraPink.opacity(0.75), in: Circle())
+                }
+            }
             .padding(10)
         }
         .clipped()
@@ -214,13 +405,28 @@ public struct AnimeCoverArtworkView: View {
         }
     }
 
+    private func iconForEngine(_ engine: EngineType) -> String {
+        switch engine.camp {
+        case .campA: return "globe.asia.australia.fill"
+        case .campB: return "sparkles.tv.fill"
+        case .campC: return "crown.fill"
+        case .campD: return "gamecontroller.fill"
+        case .campE: return "wand.and.stars"
+        case .tier2Win32: return "desktopcomputer"
+        case .tier3Android: return "candybarphone"
+        default: return "sparkles.tv.fill"
+        }
+    }
+
     private func gradientForEngine(_ engine: EngineType) -> [Color] {
         switch engine.camp {
-        case .campA: return [Color(red: 0.92, green: 0.34, blue: 0.62), Color(red: 0.42, green: 0.28, blue: 0.78)]
-        case .campB: return [Color(red: 0.36, green: 0.44, blue: 0.92), Color(red: 0.22, green: 0.72, blue: 0.88)]
-        case .campC: return [Color(red: 0.64, green: 0.32, blue: 0.86), Color(red: 0.95, green: 0.46, blue: 0.56)]
-        case .campD: return [Color(red: 0.22, green: 0.68, blue: 0.64), Color(red: 0.32, green: 0.42, blue: 0.86)]
-        case .campE: return [Color(red: 0.88, green: 0.42, blue: 0.32), Color(red: 0.56, green: 0.24, blue: 0.68)]
+        case .campA: return [Color(red: 0.94, green: 0.36, blue: 0.65), Color(red: 0.42, green: 0.28, blue: 0.80)]
+        case .campB: return [Color(red: 0.34, green: 0.46, blue: 0.95), Color(red: 0.20, green: 0.74, blue: 0.90)]
+        case .campC: return [Color(red: 0.66, green: 0.32, blue: 0.88), Color(red: 0.96, green: 0.46, blue: 0.58)]
+        case .campD: return [Color(red: 0.20, green: 0.72, blue: 0.64), Color(red: 0.32, green: 0.42, blue: 0.88)]
+        case .campE: return [Color(red: 0.92, green: 0.44, blue: 0.34), Color(red: 0.56, green: 0.24, blue: 0.70)]
+        case .tier2Win32: return [Color(red: 0.26, green: 0.58, blue: 0.94), Color(red: 0.38, green: 0.26, blue: 0.76)]
+        case .tier3Android: return [Color(red: 0.22, green: 0.78, blue: 0.58), Color(red: 0.20, green: 0.50, blue: 0.78)]
         default: return [AnimeColors.starlightViolet.opacity(0.8), AnimeColors.canvasBottom]
         }
     }
