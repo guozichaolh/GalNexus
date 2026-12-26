@@ -182,7 +182,7 @@ public enum AnimeFont {
  * iOS 26 / iOS 27.3 Native Liquid Glass modifier with optical material fallback for iOS 16–25
  * and automatic accessibility Reduce Transparency adaptation.
  */
-public struct GalLiquidGlassModifier<S: Shape>: ViewModifier {
+public struct GalLiquidGlassModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
@@ -253,7 +253,7 @@ public struct GalLiquidGlassModifier<S: Shape>: ViewModifier {
 }
 
 public extension View {
-    func galLiquidGlass<S: Shape>(
+    func galLiquidGlass<S: InsettableShape>(
         in shape: S,
         interactive: Bool = false,
         tint: Color? = nil
