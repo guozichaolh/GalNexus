@@ -49,10 +49,9 @@ public struct AnimeGamepadOverlay: View {
                                     Text(macro.name)
                                         .font(AnimeFont.badge)
                                         .foregroundColor(.white)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(AnimeColors.cardSurface.opacity(0.88), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(AnimeColors.amberStar.opacity(0.6), lineWidth: 1))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .galLiquidGlass(in: Capsule(), interactive: true)
                                 }
                             }
                         }
@@ -633,19 +632,18 @@ private struct AnimeMappedKeyButton: View {
             }
             .frame(width: width, height: height)
             .background(
-                shape.fill(isPressed ? accent.opacity(0.88) : Color.black.opacity(0.46))
+                shape.fill(isPressed ? accent.opacity(0.82) : Color.black.opacity(0.28))
             )
             .overlay(
                 Group {
                     if isCapsule {
-                        Capsule().strokeBorder(accent.opacity(isPressed ? 1.0 : 0.72), lineWidth: isPressed ? 2.2 : 1.4)
+                        Capsule().strokeBorder(Color.white.opacity(isPressed ? 0.85 : 0.34), lineWidth: isPressed ? 1.4 : 0.8)
                     } else {
-                        Circle().strokeBorder(accent.opacity(isPressed ? 1.0 : 0.72), lineWidth: isPressed ? 2.2 : 1.4)
+                        Circle().strokeBorder(Color.white.opacity(isPressed ? 0.85 : 0.34), lineWidth: isPressed ? 1.4 : 0.8)
                     }
                 }
             )
-            .shadow(color: isPressed ? accent.opacity(0.7) : .clear, radius: 9)
-            .scaleEffect(isPressed ? 0.92 : 1.0)
+            .scaleEffect(isPressed ? 0.93 : 1.0)
 
             if turboEnabled {
                 Image(systemName: "bolt.fill")

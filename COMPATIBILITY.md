@@ -2,7 +2,7 @@
 
 > 本文档随每个开发阶段推进持续更新，严格区分**已集成实测**与**规划中**状态。
 >
-> **v1.3.0 新增深度体验与性能兼容加固：** 本地 HTTP 服务升级 `ETag` / `304 Not Modified`、媒体 1h 私有缓存、`256 KiB` 流式分片及补充 `avif/flac/aac/mkv/cjs/glsl` MIME；补全 NW.js `fs`（`renameSync`/`appendFileSync`/`copyFileSync`/`rmSync`）与 Web Audio `GainNode` 主音量联动及 `WKUIDelegate` `alert`/`confirm`/`prompt` 原生弹窗；修复全局主题背景并新增「月华初雪」「抹茶庭院」共 5 套主题；游戏库新增继续游玩卡片、收藏与多维排序、游玩时长统计、自定义封面（选图/截图）、标签与攻略笔记、全局默认配置继承/批量同步、存储空间分析/缓存清理/批量重扫/JSON 备份导出；游玩体验新增防自动息屏、夜间超暗压暗蒙版、悬浮一键宏栏、左右手镜像、单手竖屏预设及手动存档 `.bak` 撤销覆盖。
+> **v1.3.0（Build 16 · iOS 27.3 Liquid Glass & 全量体验加固版）：** 全面重构为 Apple 原生 **iOS 26 / iOS 27.3 液态玻璃（Liquid Glass）** 设计语言（`.glassEffect()` + `GlassEffectContainer` + 原生悬浮 TabBar + 浅色/深色/跟随系统 + 5 套克制光学主题 + SF Pro 排版），彻底去除 AI 霓虹堆叠；修复 5 项核心 Bug（`StorageManagerSheet` 错误缓存路径、长 CDN URL 缓存文件名超 255B、`CADisplayLink` 后台恢复 `dt` 尖峰、跨游戏对白历史串台、`WebBridgeScriptFactory` 重复读盘）；扩展 Ren'Py / KiriKiri / WebGAL / RPG Maker / ONS 自动封面识别；同时整合本地 HTTP `ETag` / `304`（RFC 9110）与 256 KiB 流式分片、完整 NW.js `fs`、Web Audio `GainNode` 主音量联动、`WKUIDelegate` `alert`/`confirm`/`prompt`、游戏库收藏/排序/时长/自定义封面/笔记/全局默认配置/存储清理备份、防自动息屏、夜间超暗压暗、悬浮宏栏、左右手镜像、单手竖屏及手动存档 `.bak` 撤销覆盖。
 >
 > **v1.2.0 新增高阶模拟器功能与性能/兼容性优化：** 自定义渲染分辨率（`480p`–`1080p`、`4:3` 与自定义 `320–2048px` 偶数对齐防 Jetsam）、渲染缩放倍率 (`0.5x–1.5x`)、Metal 单 Pass 着色器升级（双线性 / 像素点对点 / AMD CAS 智能锐化 + 亮度/对比度/饱和度/Gamma 实时调色）、帧率上限 (`30/60/120 FPS`) 与静止帧智能省电；音频引擎升级（音量/静音/延迟预设/后台混音、交错尾部清零防爆音及来电/耳机中断自动恢复）；新增虚拟鼠标触控板模式、可收起虚拟 PC 键盘、外部蓝牙/iPad 实体键盘桥 (`Cmd+S/L/P/K`)、金手指与运行时工具箱（RPG Maker 快捷作弊/JS 控制台/`localStorage` 在线编辑/原生编码热切换/一键释放缓存/自定义连招宏）、暂停/继续/单帧步进/软重启、退出及周期自动存档（独立自动槽 `99`）、存档导出/导入、系统离线词典查词与对白 TXT 导出、截图相册与 3 层嵌套压缩包自动解包。
 >

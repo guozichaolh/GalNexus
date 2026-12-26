@@ -70,11 +70,7 @@ public struct VirtualKeyboardOverlay: View {
             }
         }
         .padding(10)
-        .background(AnimeColors.cardSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AnimeColors.starlightViolet.opacity(0.5), lineWidth: 1.2)
-        )
+        .galLiquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 10)
         .padding(.bottom, 12)
         .onDisappear {

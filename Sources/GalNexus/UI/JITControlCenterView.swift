@@ -31,7 +31,7 @@ public struct JITControlCenterView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("模拟与二次元设定")
+            .navigationTitle("控制与外观")
             .sheet(isPresented: $showGallerySheet) {
                 ScreenshotGalleryView()
             }
@@ -107,34 +107,37 @@ public struct JITControlCenterView: View {
     private var controllerAndThemeCard: some View {
         AnimeGlassCard(borderColors: themeManager.preset.cardBorderColors) {
             VStack(alignment: .leading, spacing: 14) {
-                Label("二次元主题与实体手柄", systemImage: "gamecontroller.fill")
+                Label("外观与主题（iOS 液态玻璃）", systemImage: "paintpalette.fill")
                     .font(AnimeFont.sectionTitle)
                     .foregroundColor(themeManager.accentPrimary)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 98, maximum: 140), spacing: 8)], spacing: 8) {
+                Picker("外观模式", selection: $themeManager.appearanceMode) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 8)], spacing: 8) {
                     ForEach(AnimeThemePreset.allCases) { preset in
                         let selected = themeManager.preset == preset
                         Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             themeManager.preset = preset
                         } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: preset.iconName)
-                                    .font(.system(size: 18, weight: .bold))
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(preset.accentPrimary)
+                                    .frame(width: 12, height: 12)
                                 Text(preset.displayName)
                                     .font(AnimeFont.badge)
+                                    .foregroundColor(selected ? .white : AnimeColors.textPrimary)
                             }
-                            .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(
-                                selected
-                                    ? AnyShapeStyle(LinearGradient(colors: preset.buttonGradient, startPoint: .leading, endPoint: .trailing))
-                                    : AnyShapeStyle(AnimeColors.pillSurface),
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(selected ? Color.white.opacity(0.6) : preset.accentPrimary.opacity(0.35), lineWidth: 1.1)
+                                selected ? preset.accentPrimary : AnimeColors.pillSurface,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                             )
                         }
                     }

@@ -9,6 +9,7 @@ public struct StorageManagerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var artworkService: AnimeArtworkService
+    @EnvironmentObject private var themeManager: AnimeThemeManager
 
     @State private var isScanning = true
     @State private var gamesBytes: Int64 = 0
@@ -127,7 +128,7 @@ public struct StorageManagerSheet: View {
             .sheet(item: $exportItem) { item in
                 ShareActivitySheet(activityItems: [item.url])
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 
@@ -161,7 +162,7 @@ public struct StorageManagerSheet: View {
             var cBytes: Int64 = 0
             if let caches {
                 cBytes += Self.directorySize(caches.appendingPathComponent("GalCoreCache"), fm: fm)
-                cBytes += Self.directorySize(caches.appendingPathComponent("AnimeArtworkCache"), fm: fm)
+                cBytes += Self.directorySize(caches.appendingPathComponent("GalNexusAnimeArt"), fm: fm)
             }
             return (gBytes, sBytes, shotBytes, cBytes)
         }.value

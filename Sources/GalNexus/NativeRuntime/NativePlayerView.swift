@@ -405,6 +405,7 @@ public struct ActiveNativeGameRunnerView: View {
         }
         .statusBarHidden(true)
         .onAppear {
+            coreBridge.clearDialogueHistory()
             UIApplication.shared.isIdleTimerDisabled = gestureConfig.emulatorProfile.preventAutoLock
             AppOrientationController.shared.orientationLock = gestureConfig.orientationLock
             coordinator.applyProfileChanges(gestureConfig.emulatorProfile)

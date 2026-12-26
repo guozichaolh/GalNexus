@@ -171,7 +171,12 @@ public final class AnimeArtworkService: ObservableObject {
         let candidates = [
             "cover.png", "cover.jpg", "cover.jpeg", "cover.webp",
             "icon.png", "icon/icon.png", "www/icon/icon.png",
-            "title.png", "system/title.png", "data/bgimage/title.jpg", "data/bgimage/title.png"
+            "title.png", "title.jpg", "title.bmp", "default.png",
+            "system/title.png", "data/system/title.png",
+            "data/bgimage/title.jpg", "data/bgimage/title.png",
+            "game/gui/window_icon.png", "game/gui/main_menu.png",
+            "game/background/title.png", "game/background/title.jpg", "game/background/bg.png",
+            "img/titles1/Castle.png", "www/img/titles1/Castle.png"
         ]
         let fm = FileManager.default
         for rel in candidates {
@@ -216,15 +221,18 @@ public final class AnimeArtworkService: ObservableObject {
         }
         do {
             var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
-            req.setValue("GalNexus/0.2 iOS", forHTTPHeaderField: "User-Agent")
+            req.setValue("GalNexus/1.3 iOS", forHTTPHeaderField: "User-Agent")
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), !data.isEmpty else {
                 return nil
             }
             let dest = cacheFileURL(for: url)
-            try? data.write(to: dest, options: .atomic)
+            let img = await Task.detached(priority: .utility) { () -> UIImage? in
+                try? data.write(to: dest, options: .atomic)
+                return Self.downsampleImage(at: dest, maxPixelSize: maxPixelSize)
+            }.value
             enforceCacheLimit()
-            return Self.downsampleImage(at: dest, maxPixelSize: maxPixelSize)
+            return img
         } catch {
             return nil
         }
@@ -243,7 +251,7 @@ public final class AnimeArtworkService: ObservableObject {
     private func fetchMetadata(endpoint: URL, provider: AnimeArtProvider) async -> AnimeArtworkItem? {
         do {
             var req = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
-            req.setValue("GalNexus/0.2 iOS", forHTTPHeaderField: "User-Agent")
+            req.setValue("GalNexus/1.3 iOS", forHTTPHeaderField: "User-Agent")
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return nil
@@ -254,12 +262,22 @@ public final class AnimeArtworkService: ObservableObject {
         }
     }
 
+    nonisolated public static func cacheFileKey(for remoteURL: URL) -> String {
+        let bytes = Array(remoteURL.absoluteString.utf8)
+        var h1: UInt64 = 0xcbf29ce484222325
+        var h2: UInt64 = 0x84222325cbf29ce4
+        let prime: UInt64 = 0x100000001b3
+        for b in bytes {
+            h1 ^= UInt64(b)
+            h1 &*= prime
+            h2 ^= UInt64(b &+ 0x9e)
+            h2 &*= prime
+        }
+        return String(format: "%016llx%016llx.img", h1, h2)
+    }
+
     private func cacheFileURL(for remoteURL: URL) -> URL {
-        let hash = Data(remoteURL.absoluteString.utf8).base64EncodedString()
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "+", with: "-")
-            .prefix(48)
-        return cacheDirectory.appendingPathComponent("\(hash).img")
+        cacheDirectory.appendingPathComponent(Self.cacheFileKey(for: remoteURL))
     }
 
     private func refreshCacheSize() {

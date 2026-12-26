@@ -369,6 +369,7 @@ private struct ActiveWebGameRunnerView: View {
         }
         .statusBarHidden(true)
         .onAppear {
+            coreBridge.clearDialogueHistory()
             UIApplication.shared.isIdleTimerDisabled = gestureConfig.emulatorProfile.preventAutoLock
             memoryManager.acquireArena(.tier1NativeOrWeb)
             jitManager.refreshStatus(reason: .preGameLaunch)

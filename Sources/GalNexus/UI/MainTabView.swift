@@ -9,11 +9,6 @@ public struct MainTabView: View {
 
     public init(container: AppContainer) {
         self.container = container
-        let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
-        appearance.backgroundColor = UIColor(red: 0.07, green: 0.05, blue: 0.14, alpha: 0.92)
-        UITabBar.appearance().standardAppearance = appearance
-        UITabBar.appearance().scrollEdgeAppearance = appearance
     }
 
     public var body: some View {
@@ -43,7 +38,7 @@ public struct MainTabView: View {
                 .tag(3)
         }
         .tint(themeManager.accentPrimary)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         .onChange(of: container.pendingIncomingURL) { url in
             guard let url else { return }
             let ext = url.pathExtension.lowercased()

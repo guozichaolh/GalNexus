@@ -123,48 +123,53 @@ public struct FloatingControlBar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isExpanded ? "chevron.up.circle.fill" : "slider.horizontal.3")
-                            .font(AnimeFont.bodyBold)
-                        Text(isExpanded ? "收起" : "快捷栏")
-                            .font(AnimeFont.badge)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(AnimeColors.cardSurface, in: Capsule())
-                    .overlay(Capsule().strokeBorder(AnimeColors.sakuraPink.opacity(0.55), lineWidth: 1))
-                }
-                .foregroundColor(.white)
-
-                Text(jitBadgeText)
-                    .font(AnimeFont.badge)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background((jitEnabled ? AnimeColors.mintEmerald : AnimeColors.skyCyan).opacity(0.8), in: Capsule())
-                    .foregroundColor(.white)
-
-                if controllerConnected {
-                    Image(systemName: "gamecontroller.fill")
-                        .font(.system(size: 16, weight: .bold))
+            GalGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: isExpanded ? "chevron.up" : "slider.horizontal.3")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(isExpanded ? "收起" : "快捷栏")
+                                .font(AnimeFont.badge)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                         .foregroundColor(.white)
-                        .padding(8)
-                        .background(AnimeColors.sakuraPink.opacity(0.8), in: Circle())
-                }
+                        .galLiquidGlass(in: Capsule(), interactive: true)
+                    }
 
-                Spacer()
+                    Text(jitBadgeText)
+                        .font(AnimeFont.badge)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .foregroundColor(.white)
+                        .galLiquidGlass(
+                            in: Capsule(),
+                            tint: jitEnabled ? AnimeColors.mintEmerald : AnimeColors.skyCyan
+                        )
 
-                Button(action: onExitGame) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(6)
-                        .background(.ultraThinMaterial, in: Circle())
+                    if controllerConnected {
+                        Image(systemName: "gamecontroller.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(9)
+                            .galLiquidGlass(in: Circle(), tint: AnimeThemeManager.shared.accentPrimary)
+                    }
+
+                    Spacer()
+
+                    Button(action: onExitGame) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(10)
+                            .galLiquidGlass(in: Circle(), interactive: true)
+                    }
                 }
             }
 
@@ -225,7 +230,7 @@ public struct FloatingControlBar: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                 }
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .galLiquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
 
             if textHookEnabled, let dialogue = latestDialogue {
@@ -233,17 +238,17 @@ public struct FloatingControlBar: View {
                     if !dialogue.speaker.isEmpty {
                         Text(dialogue.speaker)
                             .font(AnimeFont.badge)
-                            .foregroundColor(AnimeColors.sakuraPink)
+                            .foregroundColor(AnimeThemeManager.shared.accentPrimary)
                     }
                     Text(dialogue.text)
-                        .font(.system(size: CGFloat(min(max(hookFontSize, 12.0), 26.0)), weight: .medium, design: .rounded))
+                        .font(.system(size: CGFloat(min(max(hookFontSize, 12.0), 26.0)), weight: .medium, design: .default))
                         .foregroundColor(.white)
                         .lineLimit(3)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(AnimeColors.cardSurface.opacity(min(max(hookOverlayOpacity, 0.35), 1.0)), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(AnimeColors.starlightViolet.opacity(0.45), lineWidth: 1))
+                .galLiquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .opacity(min(max(hookOverlayOpacity, 0.35), 1.0))
                 .onTapGesture {
                     onTapDialogueHook?()
                 }

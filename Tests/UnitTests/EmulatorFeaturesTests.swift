@@ -368,4 +368,47 @@ final class EmulatorFeaturesTests: XCTestCase {
         mgr.preset = .matchaGarden
         XCTAssertEqual(AnimeThemeManager(defaults: defaults).preset, .matchaGarden)
     }
+
+    @MainActor
+    func testAppAppearanceModePersistenceAndColorSchemeMapping() {
+        let suiteName = "io.galnexus.test.appearance.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed creating isolated UserDefaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let mgr = AnimeThemeManager(defaults: defaults)
+        XCTAssertEqual(mgr.appearanceMode, .system)
+        XCTAssertNil(mgr.appearanceMode.colorScheme)
+
+        mgr.appearanceMode = .light
+        XCTAssertEqual(AnimeThemeManager(defaults: defaults).appearanceMode, .light)
+        XCTAssertEqual(mgr.appearanceMode.colorScheme, .light)
+
+        mgr.appearanceMode = .dark
+        XCTAssertEqual(AnimeThemeManager(defaults: defaults).appearanceMode, .dark)
+        XCTAssertEqual(mgr.appearanceMode.colorScheme, .dark)
+    }
+
+    @MainActor
+    func testArtworkCacheHashFilenameSafetyAndCoverResolution() throws {
+        let longPath = String(repeating: "a", count: 500)
+        let longURL = URL(string: "https://cdn.example.com/art/\(longPath).png")!
+        let key1 = AnimeArtworkService.cacheFileKey(for: longURL)
+        let key2 = AnimeArtworkService.cacheFileKey(for: longURL)
+        XCTAssertEqual(key1, key2)
+        XCTAssertEqual(key1.count, 36) // 32 hex chars + ".img"
+        XCTAssertTrue(key1.hasSuffix(".img"))
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gal-cover-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let renpyIconDir = tmp.appendingPathComponent("game/gui", isDirectory: true)
+        try FileManager.default.createDirectory(at: renpyIconDir, withIntermediateDirectories: true)
+        let iconURL = renpyIconDir.appendingPathComponent("window_icon.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: iconURL)
+
+        let svc = AnimeArtworkService(cacheRootDirectory: tmp.appendingPathComponent("cache", isDirectory: true))
+        XCTAssertEqual(svc.resolveLocalCoverURL(in: tmp)?.lastPathComponent, "window_icon.png")
+    }
 }

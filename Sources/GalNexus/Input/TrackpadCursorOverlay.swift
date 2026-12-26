@@ -80,8 +80,7 @@ public struct TrackpadCursorOverlay: View {
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(AnimeColors.cardSurface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(AnimeColors.skyCyan.opacity(0.6), lineWidth: 1))
+                                .galLiquidGlass(in: Capsule(), interactive: true)
                         }
                         .padding(.bottom, 16)
                     } else {
@@ -114,8 +113,7 @@ public struct TrackpadCursorOverlay: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(AnimeColors.cardSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(AnimeColors.sakuraPink.opacity(0.45), lineWidth: 1))
+                        .galLiquidGlass(in: Capsule())
                         .padding(.bottom, 16)
                     }
                 }

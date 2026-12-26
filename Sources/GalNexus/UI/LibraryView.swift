@@ -53,7 +53,9 @@ public struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         animeHeroBanner
                         if let recent = library.mostRecentlyPlayedGame, searchText.isEmpty, filterCamp == nil, !favoritesOnly {
-                            continuePlayingBanner(recent)
+                            featuredContinuePlayingCard(recent)
+                        } else {
+                            animeHeroBanner
                         }
                         campFilterStrip
 
@@ -112,6 +114,11 @@ public struct LibraryView: View {
                     }
                     .padding(.top, 8)
                 }
+                .refreshable {
+                    if artworkService.isEnabled {
+                        await artworkService.refreshHeroArtwork()
+                    }
+                }
             }
             .navigationTitle("GalNexus")
             .searchable(text: $searchText, prompt: "搜索游戏名称或引擎")
@@ -136,23 +143,23 @@ public struct LibraryView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "arrow.up.arrow.down.circle.fill")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(AnimeColors.starlightViolet)
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(themeManager.accentPrimary)
                         }
                         Button {
                             showGallerySheet = true
                         } label: {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(AnimeColors.skyCyan)
+                            Image(systemName: "photo.on.rectangle")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(themeManager.accentPrimary)
                         }
                         Button {
                             selectedTab = 1
                         } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 24, weight: .bold))
-                                .foregroundStyle(AnimeColors.sakuraPink)
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(themeManager.accentPrimary)
                         }
                     }
                 }
@@ -180,16 +187,7 @@ public struct LibraryView: View {
     private var animeHeroBanner: some View {
         ZStack(alignment: .bottomLeading) {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        AnimeColors.sakuraPink.opacity(0.42),
-                        AnimeColors.starlightViolet.opacity(0.48),
-                        AnimeColors.canvasBottom
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
+                Color(uiColor: .secondarySystemGroupedBackground)
                 if artworkService.isEnabled, let heroImg = artworkService.heroImage {
                     Image(uiImage: heroImg)
                         .resizable()
@@ -204,12 +202,12 @@ public struct LibraryView: View {
             .clipped()
 
             LinearGradient(
-                colors: [.clear, Color.black.opacity(0.78)],
+                colors: [.clear, Color.black.opacity(0.68)],
                 startPoint: .top,
                 endPoint: .bottom
             )
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center) {
                     Text("全能多引擎运行器")
                         .font(AnimeFont.heroTitle)
@@ -221,33 +219,30 @@ public struct LibraryView: View {
                         Button {
                             Task { await artworkService.refreshHeroArtwork() }
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: artworkService.isLoadingHero ? "hourglass" : "sparkles")
-                                    .font(AnimeFont.badge)
-                                Text("换一张")
-                                    .font(AnimeFont.badge)
-                            }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Color.black.opacity(0.55), in: Capsule())
-                            .overlay(Capsule().strokeBorder(AnimeColors.sakuraPink.opacity(0.7), lineWidth: 1))
+                            Image(systemName: artworkService.isLoadingHero ? "hourglass" : "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(10)
+                                .galLiquidGlass(in: Circle(), interactive: true)
                         }
                     }
                 }
 
                 HStack(spacing: 8) {
-                    AnimePillBadge("在库 \(library.games.count) 作", tint: themeManager.accentPrimary, systemImage: "sparkles")
-                    AnimePillBadge("\(coreBridge.registeredCores.count) 原生核 + Web", tint: themeManager.accentSecondary)
+                    Text("在库 \(library.games.count) 作 · \(coreBridge.registeredCores.count) 原生核 + Web")
+                        .font(AnimeFont.badge)
+                        .foregroundColor(Color.white.opacity(0.92))
                     if controllerManager.isConnected {
-                        AnimePillBadge("手柄已连", tint: AnimeColors.mintEmerald, systemImage: "gamecontroller.fill")
+                        Label("手柄已连", systemImage: "gamecontroller.fill")
+                            .font(AnimeFont.badge)
+                            .foregroundColor(Color.white.opacity(0.92))
                     }
                 }
 
                 if artworkService.isEnabled, let artist = artworkService.heroArtwork?.artistName, !artist.isEmpty {
-                    Text("立绘画师：\(artist)")
-                        .font(AnimeFont.badge)
-                        .foregroundColor(Color.white.opacity(0.86))
+                    Text("画师：\(artist)")
+                        .font(AnimeFont.subheadline)
+                        .foregroundColor(Color.white.opacity(0.8))
                         .lineLimit(1)
                 }
             }
@@ -257,84 +252,96 @@ public struct LibraryView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(AnimeColors.sakuraPink.opacity(0.5), lineWidth: 1.4)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
         )
         .padding(.horizontal, 16)
     }
 
-    private func continuePlayingBanner(_ game: GameEntry) -> some View {
-        AnimeGlassCard(padding: 12, borderColors: themeManager.preset.cardBorderColors) {
-            HStack(spacing: 12) {
-                AnimeCoverArtworkView(game: game)
-                    .frame(width: 78, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
+    private func featuredContinuePlayingCard(_ game: GameEntry) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            AnimeCoverArtworkView(game: game)
+                .frame(height: 198)
+                .clipped()
+
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.74)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("继续游玩")
                         .font(AnimeFont.badge)
-                        .foregroundColor(themeManager.accentPrimary)
+                        .foregroundColor(Color.white.opacity(0.86))
                     Text(game.title)
-                        .font(AnimeFont.cardTitle)
-                        .foregroundColor(AnimeColors.textPrimary)
+                        .font(AnimeFont.heroTitle)
+                        .foregroundColor(.white)
                         .lineLimit(1)
-                    Text("\(game.effectiveEngine.shortBadge) · 已玩 \(game.formattedPlayTime)")
-                        .font(AnimeFont.badge)
-                        .foregroundColor(AnimeColors.textSecondary)
+                    Text("\(game.effectiveEngine.displayName) · 已玩 \(game.formattedPlayTime)")
+                        .font(AnimeFont.subheadline)
+                        .foregroundColor(Color.white.opacity(0.84))
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button {
                     activePlayGame = game
                 } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 18, weight: .bold))
+                    Label("开始", systemImage: "play.fill")
+                        .font(AnimeFont.bodyBold)
                         .foregroundColor(.white)
-                        .frame(width: 44, height: 44)
-                        .background(
-                            LinearGradient(colors: themeManager.preset.buttonGradient, startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: Circle()
-                        )
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .galLiquidGlass(in: Capsule(), interactive: true, tint: themeManager.accentPrimary)
                 }
             }
+            .padding(18)
         }
+        .frame(height: 198)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+        )
         .padding(.horizontal, 16)
     }
 
     private var campFilterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                filterChip(title: "全部 (\(library.games.count))", camp: nil)
-                Button {
-                    favoritesOnly.toggle()
-                } label: {
-                    Label("收藏", systemImage: favoritesOnly ? "star.fill" : "star")
-                        .font(AnimeFont.badge)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            favoritesOnly
-                                ? AnyShapeStyle(LinearGradient(colors: [AnimeColors.amberStar, AnimeColors.sakuraPink], startPoint: .leading, endPoint: .trailing))
-                                : AnyShapeStyle(AnimeColors.pillSurface),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(favoritesOnly ? Color.white.opacity(0.5) : AnimeColors.amberStar.opacity(0.4), lineWidth: 1)
-                        )
-                        .foregroundColor(AnimeColors.textPrimary)
+            GalGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    filterChip(title: "全部 \(library.games.count)", camp: nil)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        favoritesOnly.toggle()
+                    } label: {
+                        Label("收藏", systemImage: favoritesOnly ? "star.fill" : "star")
+                            .font(AnimeFont.badge)
+                            .foregroundColor(favoritesOnly ? .white : AnimeColors.textPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(
+                                favoritesOnly ? themeManager.accentPrimary : AnimeColors.pillSurface,
+                                in: Capsule()
+                            )
+                    }
+                    filterChip(title: "Web", camp: .campA)
+                    filterChip(title: "开源主流", camp: .campB)
+                    filterChip(title: "经典厂牌", camp: .campC)
+                    filterChip(title: "同人 RPG", camp: .campD)
+                    filterChip(title: "商业核心", camp: .campE)
+                    filterChip(title: "Win32", camp: .tier2Win32)
+                    filterChip(title: "Android", camp: .tier3Android)
                 }
-                filterChip(title: "阵营 A · Web", camp: .campA)
-                filterChip(title: "阵营 B · 开源", camp: .campB)
-                filterChip(title: "阵营 C · 经典", camp: .campC)
-                filterChip(title: "阵营 D · 同人RPG", camp: .campD)
-                filterChip(title: "阵营 E · 商业", camp: .campE)
-                filterChip(title: "Tier 2 · Win32", camp: .tier2Win32)
-                filterChip(title: "Tier 3 · Android", camp: .tier3Android)
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
         }
     }
 
     private func filterChip(title: String, camp: EngineCamp?) -> some View {
         let selected = filterCamp == camp
         return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             filterCamp = camp
         } label: {
             Text(title)
@@ -342,15 +349,10 @@ public struct LibraryView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(
-                    selected
-                        ? AnyShapeStyle(LinearGradient(colors: [AnimeColors.sakuraPink, AnimeColors.starlightViolet], startPoint: .leading, endPoint: .trailing))
-                        : AnyShapeStyle(AnimeColors.pillSurface),
+                    selected ? themeManager.accentPrimary : AnimeColors.pillSurface,
                     in: Capsule()
                 )
-                .overlay(
-                    Capsule().strokeBorder(selected ? Color.white.opacity(0.5) : AnimeColors.starlightViolet.opacity(0.35), lineWidth: 1)
-                )
-                .foregroundColor(AnimeColors.textPrimary)
+                .foregroundColor(selected ? .white : AnimeColors.textPrimary)
         }
     }
 
@@ -433,13 +435,13 @@ private struct AnimeGameGridCard: View {
 
                     Button(action: onPlay) {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundColor(.white)
-                            .frame(width: 40, height: 40)
+                            .frame(width: 38, height: 38)
                             .background(
                                 game.effectiveEngine.isPlayableInCurrentBuild
-                                    ? LinearGradient(colors: [AnimeColors.sakuraPink, AnimeColors.starlightViolet], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                    : LinearGradient(colors: [Color.gray, Color.gray.opacity(0.7)], startPoint: .top, endPoint: .bottom),
+                                    ? AnimeThemeManager.shared.accentPrimary
+                                    : Color.gray.opacity(0.6),
                                 in: Circle()
                             )
                     }

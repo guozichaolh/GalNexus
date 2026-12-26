@@ -757,7 +757,7 @@ public final class NativeCoreSessionCoordinator: ObservableObject {
     @objc private func handleFrameTick(_ link: CADisplayLink) {
         guard let handle = coreHandle else { return }
         let rawDt = link.targetTimestamp - link.timestamp
-        let baseDt = rawDt > 0 ? rawDt : (1.0 / 60.0)
+        let baseDt = min(max(rawDt > 0 ? rawDt : (1.0 / 60.0), 1.0 / 120.0), 1.0 / 15.0)
         let speed = emulationSpeed.rawValue
 
         if speed <= 1.0 {

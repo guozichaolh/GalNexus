@@ -24,6 +24,7 @@ public struct CheatAndToolsSheet: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     @Binding public var macros: [EmulatorMacro]
     public let mode: Mode
     public let onExecuteMacro: (EmulatorMacro) -> Void
@@ -102,7 +103,7 @@ public struct CheatAndToolsSheet: View {
                         .font(AnimeFont.bodyBold)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
             .onAppear {
                 if case let .web(_, _, _, onListLS, _, _, _) = mode {
                     storageEntries = onListLS()

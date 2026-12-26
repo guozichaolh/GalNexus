@@ -41,6 +41,7 @@ private struct IdentifiableLookupTerm: Identifiable {
 
 public struct DialogueBacklogSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     public let entries: [DialogueHookEvent]
 
     @State private var copiedToast: String?
@@ -158,7 +159,7 @@ public struct DialogueBacklogSheet: View {
                         .padding(.bottom, 20)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 
@@ -185,6 +186,7 @@ private struct ScreenshotFileItem: Identifiable {
 
 public struct ScreenshotGalleryView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     @State private var items: [ScreenshotFileItem] = []
     @State private var selectedItem: ScreenshotFileItem?
     @State private var sharePayload: IdentifiableSharePayload?
@@ -304,7 +306,7 @@ public struct ScreenshotGalleryView: View {
             .sheet(item: $sharePayload) { payload in
                 ShareActivitySheet(activityItems: payload.items)
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 

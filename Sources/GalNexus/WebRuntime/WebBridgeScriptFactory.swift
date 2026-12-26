@@ -52,13 +52,20 @@ public enum WebBridgeScriptFactory {
                 "@font-face { font-family: '\(safeAlias)'; src: url('/__galnexus__/fonts/\(encodedFile)'); font-display: swap; }"
             )
         }
+        rules.append(
+            "@font-face { font-family: 'GalNexusFallbackCJK'; src: url('/__galnexus__/fonts/default.ttf'); font-display: swap; }"
+        )
         if let customFile = customGameFontFileName, !customFile.isEmpty {
             let encoded = customFile.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? customFile
             rules.append(
                 "@font-face { font-family: 'GalNexusCustomFont'; src: url('/__galnexus__/fonts/\(encoded)'); font-display: swap; }"
             )
             rules.append(
-                "body, .message_inner, .TextBox_textElement, tw-passage { font-family: 'GalNexusCustomFont', sans-serif; }"
+                "body, .message_inner, .TextBox_textElement, [data-component='text-box'], .dialogue-text, tw-passage { font-family: 'GalNexusCustomFont', 'GalNexusFallbackCJK', sans-serif; }"
+            )
+        } else {
+            rules.append(
+                "body, .message_inner, .TextBox_textElement, [data-component='text-box'], .dialogue-text, tw-passage { font-family: -apple-system, 'GalNexusFallbackCJK', sans-serif; }"
             )
         }
         return rules.joined(separator: "\n")
@@ -73,7 +80,7 @@ public enum WebBridgeScriptFactory {
         return String(str.dropFirst().dropLast())
     }
 
-    private static func loadBridgeScriptSource() -> String {
+    private static let cachedBridgeSource: String = {
         if let url = Bundle.main.url(forResource: "galnexus_web_bridge", withExtension: "js"),
            let text = try? String(contentsOf: url, encoding: .utf8) {
             return text
@@ -85,5 +92,9 @@ public enum WebBridgeScriptFactory {
             }
         }
         return ""
+    }()
+
+    private static func loadBridgeScriptSource() -> String {
+        cachedBridgeSource
     }
 }

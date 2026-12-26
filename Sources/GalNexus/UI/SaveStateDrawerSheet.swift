@@ -40,6 +40,7 @@ private struct ExportableSaveFile: Identifiable {
 
 public struct SaveStateDrawerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
 
     public let title: String
     public let slotsProvider: () -> [SaveStateSlotInfo]
@@ -236,7 +237,7 @@ public struct SaveStateDrawerSheet: View {
                     }
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 

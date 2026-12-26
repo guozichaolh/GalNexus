@@ -21,6 +21,7 @@ private enum XP3RuleModeChoice: String, CaseIterable, Identifiable {
 
 public struct GameDetailConfigSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     @EnvironmentObject private var library: GameLibraryStore
     @EnvironmentObject private var encodingService: EncodingService
 
@@ -423,7 +424,7 @@ public struct GameDetailConfigSheet: View {
                     gestureConfig: binding(for: \.gestureProfile, fallback: GestureConfig.defaultConfig(for: library.games.first(where: { $0.id == gameID })?.effectiveEngine ?? .unknown))
                 )
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 

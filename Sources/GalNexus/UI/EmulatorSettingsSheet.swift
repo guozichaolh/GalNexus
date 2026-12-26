@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct EmulatorSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeManager: AnimeThemeManager
     @Binding public var gestureConfig: GestureConfig
     public let controllerName: String?
     public let keyboardConnected: Bool
@@ -401,7 +402,7 @@ public struct EmulatorSettingsSheet: View {
                         .font(AnimeFont.bodyBold)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(themeManager.appearanceMode.colorScheme)
         }
     }
 
