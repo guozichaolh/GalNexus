@@ -393,24 +393,34 @@ public struct AnimePillBadge: View {
 public struct AnimePrimaryButtonStyle: ButtonStyle {
     public var colors: [Color]
 
-    public init(colors: [Color] = [AnimeThemeManager.shared.accentPrimary]) {
+    public init(colors: [Color] = []) {
         self.colors = colors
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        let base = colors.first ?? AnimeColors.sakuraPink
-        configuration.label
-            .font(AnimeFont.bodyBold)
-            .foregroundColor(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(
-                base,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+        ThemedPrimaryButtonBody(configuration: configuration, customBase: colors.first)
+    }
+
+    private struct ThemedPrimaryButtonBody: View {
+        @ObservedObject private var themeManager = AnimeThemeManager.shared
+        let configuration: Configuration
+        let customBase: Color?
+
+        var body: some View {
+            let base = customBase ?? themeManager.accentPrimary
+            configuration.label
+                .font(AnimeFont.bodyBold)
+                .foregroundColor(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(
+                    base,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .opacity(configuration.isPressed ? 0.88 : 1.0)
+                .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+        }
     }
 }
 
