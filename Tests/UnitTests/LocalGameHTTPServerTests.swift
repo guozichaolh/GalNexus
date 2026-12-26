@@ -67,12 +67,17 @@ final class LocalGameHTTPServerTests: XCTestCase {
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: gameDir.appendingPathComponent("Assets/cover.png"))
         let baseURL = try await server.start()
 
-        let (_, htmlResp) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("index.html"))
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: cfg)
+
+        let (_, htmlResp) = try await session.data(from: baseURL.appendingPathComponent("index.html"))
         let httpHTML = try XCTUnwrap(htmlResp as? HTTPURLResponse)
         XCTAssertEqual(httpHTML.statusCode, 200)
         XCTAssertEqual(httpHTML.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
 
-        let (_, pngResp) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("Assets/cover.png"))
+        let (_, pngResp) = try await session.data(from: baseURL.appendingPathComponent("Assets/cover.png"))
         let httpPNG = try XCTUnwrap(pngResp as? HTTPURLResponse)
         XCTAssertEqual(httpPNG.statusCode, 200)
         XCTAssertEqual(httpPNG.value(forHTTPHeaderField: "Cache-Control"), "private, max-age=3600")
@@ -80,8 +85,9 @@ final class LocalGameHTTPServerTests: XCTestCase {
         XCTAssertFalse(etag.isEmpty)
 
         var condReq = URLRequest(url: baseURL.appendingPathComponent("Assets/cover.png"))
+        condReq.cachePolicy = .reloadIgnoringLocalCacheData
         condReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        let (notModData, notModResp) = try await URLSession.shared.data(for: condReq)
+        let (notModData, notModResp) = try await session.data(for: condReq)
         let http304 = try XCTUnwrap(notModResp as? HTTPURLResponse)
         XCTAssertEqual(http304.statusCode, 304)
         XCTAssertTrue(notModData.isEmpty)

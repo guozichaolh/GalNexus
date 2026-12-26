@@ -370,14 +370,15 @@ public final class LocalGameHTTPServer {
 
         if req.headers["range"] == nil,
            let ifNoneMatch = req.headers["if-none-match"],
-           ifNoneMatch.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }).contains(etag) {
-            sendSimpleResponse(
-                conn,
-                status: "304 Not Modified",
-                contentType: mime,
-                extraHeaders: extraHeaders,
-                body: Data()
-            )
+           Self.ifNoneMatchMatches(header: ifNoneMatch, etag: etag) {
+            var header = "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n"
+            for (k, v) in extraHeaders {
+                header += "\(k): \(v)\r\n"
+            }
+            header += "\r\n"
+            conn.send(content: Data(header.utf8), completion: .contentProcessed { _ in
+                conn.cancel()
+            })
             return
         }
 
@@ -460,6 +461,23 @@ public final class LocalGameHTTPServer {
                 streamNextChunk()
             }
         })
+    }
+
+    private static func ifNoneMatchMatches(header: String, etag: String) -> Bool {
+        let target = etag.trimmingCharacters(in: .whitespaces)
+        for token in header.split(separator: ",") {
+            var candidate = token.trimmingCharacters(in: .whitespaces)
+            if candidate == "*" {
+                return true
+            }
+            if candidate.hasPrefix("W/") {
+                candidate = String(candidate.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            }
+            if candidate == target {
+                return true
+            }
+        }
+        return false
     }
 
     private static func parseByteRange(_ header: String, totalSize: Int64) -> ClosedRange<Int64>? {
